@@ -21,6 +21,10 @@
   .verdict h1 { font-size: 22px; color: inherit; margin: 2px 0 4px; }
   .verdict p { margin: 0; font-size: 15px; line-height: 1.5; color: inherit; }
   .facts { margin-top: var(--space-5); }
+  .statut { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-weight: 600; font-size: 14px; }
+  .statut::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+  .statut.actif { background: var(--success-tint); color: var(--success-ink); }
+  .statut.expire { background: var(--danger-tint); color: color-mix(in oklab, var(--danger), black 40%); }
   .facts dl { display: grid; grid-template-columns: 200px 1fr; margin: 0; font-size: 15px; }
   .facts dt, .facts dd { margin: 0; padding: 10px 0; border-bottom: 1px solid var(--border); }
   .facts dt { color: var(--muted); }
@@ -58,8 +62,12 @@
       return;
     }
     const rows = [['Document', r.label], ['Référence', '<span class="mono">' + esc(r.ref) + '</span>'], ['Titulaire', esc(r.holder)], ['CNE', '<span class="mono">' + esc(r.studentNo) + '</span>'], ['Formation', esc(r.programme)]];
+    // Statut : actif ou expiré, selon le type de document (règle calculée par le serveur).
+    const st = r.statut, expired = !!st && st.etat === 'expire';
+    if (st) rows.push(['Statut', '<span class="statut ' + (expired ? 'expire' : 'actif') + '" data-od-id="verify-status">' + (expired ? 'Expiré' : 'Actif') + '</span>' +
+      '<br><span class="meta">' + (st.jusquau ? (expired ? 'Expiré depuis le ' : 'Valable jusqu’au ') + date(st.jusquau - 1) + '. ' : 'Sans date d’expiration. ') + esc(st.regle) + '</span>']);
     if (r.kind === 'carte') {
-      rows.push(['Délivrée le', date(r.issuedAt)], ['Valable jusqu’au', date(r.expiresAt) + ' au plus tard']);
+      rows.push(['Délivrée le', date(r.issuedAt)]);
     } else {
       rows.push(['Délivré le', date(r.issuedAt)]);
       if (r.signedBy) rows.push(['Signé électroniquement par', esc(r.signedBy) + ' — ' + esc(r.signedTitle) + '<br><span class="meta">' + time(r.signedAt) + '</span>']);
@@ -67,6 +75,8 @@
     }
     const head = r.valid && r.specimen
       ? '<div class="verdict ko" data-od-id="verify-specimen"><div class="ico">' + KO + '</div><div><h1>Spécimen sans valeur officielle</h1><p>Ce document provient d’une installation de démonstration du portail. Les données sont fictives : il n’a pas été délivré par l’ENSA Khouribga et ne doit pas être accepté.</p></div></div>'
+      : r.valid && expired && r.kind !== 'carte'
+      ? '<div class="verdict ko" data-od-id="verify-doc-expired"><div class="ico">' + KO + '</div><div><h1>Document authentique, mais expiré</h1><p>Ce document a bien été délivré par l’ENSA Khouribga et n’a pas été modifié, mais il n’est plus en cours de validité. Demandez un document à jour.</p></div></div>'
       : r.valid
       ? '<div class="verdict ok" data-od-id="verify-valid"><div class="ico">' + OK + '</div><div><h1>' + (r.kind === 'carte' ? 'Carte provisoire valide' : 'Document authentique') + '</h1><p>' +
         (r.kind === 'carte' ? 'Cette carte étudiante provisoire a été délivrée par l’ENSA Khouribga et reste valable aujourd’hui. Vérifiez que la photo et le nom correspondent à la personne.' : 'Ce document a bien été délivré par l’ENSA Khouribga et son contenu n’a pas été modifié depuis. Comparez les informations ci-dessous avec le document présenté.') + '</p></div></div>'

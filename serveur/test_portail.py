@@ -303,6 +303,23 @@ def main():
     check(html.count('class="psig"') == 2 and html.count('class="qrv compact"') == 1 and r4['verifyCode'] in html, 'convention complète : signatures encadrant et étudiante, QR code')
     st, v = pub.req('GET', f'/api/verifier?ref={rid4}&c={r4["verifyCode"]}')
     check(v['valid'] and len(v['cosigned']) == 2, 'vérification : signatures de l’encadrant et de l’étudiante listées')
+    check(v['statut']['etat'] == 'actif' and v['statut']['jusquau'] and 'fin du stage' in v['statut']['regle'], 'vérification : convention active jusqu’à la fin du stage')
+
+    print('Statut du document : actif ou expiré')
+    ms = lambda y, m, d: int(portail.datetime(y, m, d, 12).timestamp() * 1000)
+    row = lambda t, data, closed, status='prete': {'type': t, 'data': portail.json.dumps(data), 'closed_at': closed, 'created_at': closed, 'status': status}
+    att = row('attestation', {'annee': '2026-2027'}, ms(2026, 10, 5))
+    check(portail.document_status(att, ms(2027, 8, 31))['etat'] == 'actif', 'attestation : active jusqu’au 31 août de l’année universitaire')
+    check(portail.document_status(att, ms(2027, 9, 1))['etat'] == 'expire', 'attestation : expirée après la fin de l’année universitaire')
+    check(portail.document_status(row('reussite', {}, ms(2027, 3, 1)), ms(2027, 9, 2))['etat'] == 'expire', 'attestation de réussite : expirée à la fin de l’année')
+    check(portail.document_status(row('recommandation', {}, ms(2027, 3, 1)), ms(2027, 6, 1))['etat'] == 'actif', 'recommandation : active pendant l’année')
+    rel = portail.document_status(row('releve', {}, ms(2020, 1, 1)), ms(2030, 1, 1))
+    check(rel['etat'] == 'actif' and rel['jusquau'] is None, 'relevé de notes : n’expire jamais')
+    cv = row('convention', {'debut': '2027-06-15', 'fin': '2027-08-15'}, ms(2027, 6, 1))
+    check(portail.document_status(cv, ms(2027, 8, 15))['etat'] == 'actif', 'convention : active le dernier jour du stage')
+    check(portail.document_status(cv, ms(2027, 8, 16))['etat'] == 'expire', 'convention : expirée après la fin du stage')
+    check(portail.document_status(row('carte', {}, ms(2027, 1, 1), 'en_cours'), ms(2027, 1, 5))['etat'] == 'actif', 'carte provisoire : active avant la carte définitive')
+    check(portail.document_status(row('carte', {}, ms(2027, 1, 1), 'prete'), ms(2027, 1, 5))['etat'] == 'expire', 'carte provisoire : expirée dès la sortie de la carte physique')
 
     print('Duplicata de carte : carte provisoire')
     st, body = ines.req('POST', '/api/demandes', {'type': 'carte', 'data': portail.defaults_for('carte')}, files={'photo': ('photo.png', png(60, 80))})
@@ -321,7 +338,7 @@ def main():
     agent.req('POST', f'/api/demandes/{rid7}/statut', {'status': 'prete', 'from': 'en_cours'})
     check(ines.req('GET', f'/api/demandes/{rid7}/carte-provisoire', raw=True)[0] == 410, 'carte définitive prête : carte provisoire retirée')
     v = pub.req('GET', f'/api/verifier?ref={rid7}&c={r7["verifyCode"]}')[1]
-    check(not v['valid'] and v['kind'] == 'carte' and 'définitive' in v['reason'], 'vérification : carte provisoire expirée signalée')
+    check(not v['valid'] and v['kind'] == 'carte' and 'définitive' in v['reason'] and v['statut']['etat'] == 'expire', 'vérification : carte provisoire expirée signalée')
 
     print('Profil, préférences, notifications')
     s = ines.state()

@@ -31,7 +31,7 @@ import sys
 import threading
 import time
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
@@ -1240,6 +1240,42 @@ def cosign_submit(rid, payload):
                f'Convention de stage : signée par votre encadrant pédagogique ({name}). Elle est disponible en téléchargement.', now)
 
 
+# Fin de l'année universitaire : un document délivré entre le 1er septembre et le 31 août expire le 31 août suivant.
+FIN_ANNEE = (8, 31)
+
+
+def _end_of_day_ms(d):
+    return int(datetime.combine(d + timedelta(days=1), datetime.min.time()).timestamp() * 1000)
+
+
+def document_status(r, now=None):
+    """Statut affiché après le scan du QR code : actif ou expiré, avec la date limite."""
+    now = now or now_ms()
+    t, data = r['type'], json.loads(r['data'])
+    if t == 'releve':
+        return {'etat': 'actif', 'jusquau': None, 'regle': 'Le relevé de notes n’expire pas.'}
+    if t == 'carte':
+        end = r['created_at'] + CARD_DAYS * DAY
+        if r['status'] == 'prete':
+            return {'etat': 'expire', 'jusquau': r['closed_at'] or end, 'regle': 'Expirée : la carte étudiante définitive a été délivrée.'}
+        if r['status'] not in OPEN:
+            return {'etat': 'expire', 'jusquau': r['closed_at'] or end, 'regle': 'Expirée : la demande de duplicata a été clôturée.'}
+        return {'etat': 'actif' if now < end else 'expire', 'jusquau': end,
+                'regle': 'Expire à la délivrance de la carte définitive, au plus tard ' + str(CARD_DAYS) + ' jours après la demande.'}
+    if t == 'convention':
+        try:
+            end = _end_of_day_ms(date.fromisoformat(data.get('fin') or ''))
+        except ValueError:
+            end = None
+        etat = 'actif' if end is None or now < end else 'expire'
+        return {'etat': etat, 'jusquau': end, 'regle': 'Expire à la fin du stage.'}
+    issued = datetime.fromtimestamp((r['closed_at'] or r['created_at']) / 1000).date()
+    year = issued.year + 1 if (issued.month, issued.day) > FIN_ANNEE else issued.year
+    end = _end_of_day_ms(date(year, *FIN_ANNEE))
+    return {'etat': 'actif' if now < end else 'expire', 'jusquau': end,
+            'regle': f'Expire à la fin de l’année universitaire {year - 1}-{year}.'}
+
+
 def verify_public(ref, code):
     """Vérification publique d'un document via son QR code : authenticité et intégrité."""
     bad = {'valid': False}
@@ -1254,17 +1290,17 @@ def verify_public(ref, code):
     if r['type'] == 'carte' and hmac.compare_digest(code, card_code(r)):
         expires = r['created_at'] + CARD_DAYS * DAY
         valid = r['status'] in OPEN and now_ms() < expires
-        return {**base, 'valid': valid, 'kind': 'carte', 'label': 'Carte étudiante provisoire', 'issuedAt': r['created_at'], 'expiresAt': expires,
+        return {**base, 'valid': valid, 'kind': 'carte', 'label': 'Carte étudiante provisoire', 'issuedAt': r['created_at'], 'expiresAt': expires, 'statut': document_status(r),
                 'reason': None if valid else ('Carte définitive délivrée : la carte provisoire n’est plus valable.' if r['status'] == 'prete' else 'Carte provisoire expirée ou annulée.')}
     if r['status'] != 'prete' or not documents.has_document(r['type'], json.loads(r['data'])):
         return bad
     sig = verify_signature(r)
     if sig and hmac.compare_digest(code, sig['code']):
         cos = cosign_of(r)
-        return {**base, 'valid': True, 'kind': 'document', 'issuedAt': r['closed_at'], 'signedBy': sig['name'], 'signedTitle': sig['title'], 'signedAt': sig['at'],
+        return {**base, 'valid': True, 'kind': 'document', 'issuedAt': r['closed_at'], 'statut': document_status(r), 'signedBy': sig['name'], 'signedTitle': sig['title'], 'signedAt': sig['at'],
                 'cosigned': [{'role': {'encadrant': 'Encadrant pédagogique', 'etudiant': 'Étudiant·e'}[k], 'name': v['name'], 'at': v['at']} for k, v in cos.items()]}
     if not sig and hmac.compare_digest(code, doc_code(r)):
-        return {**base, 'valid': True, 'kind': 'document', 'issuedAt': r['closed_at'], 'signedBy': None}
+        return {**base, 'valid': True, 'kind': 'document', 'issuedAt': r['closed_at'], 'statut': document_status(r), 'signedBy': None}
     return bad
 
 
