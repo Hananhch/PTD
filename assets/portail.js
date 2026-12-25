@@ -66,7 +66,7 @@
         { id: 'type_stage', label: 'Type de stage', type: 'select', options: STAGES, required: true, def: 'Stage d’ingénieur adjoint' },
         { id: 'organisme', label: 'Organisme d’accueil', type: 'text', required: true },
         { id: 'adresse_org', label: 'Adresse de l’organisme', type: 'text', required: true, help: 'Ex. : Avenue Hassan II - Khouribga Maroc' },
-        { id: 'tel_org', label: 'Téléphone de l’organisme', type: 'text', required: false },
+        { id: 'tel_org', label: 'Téléphone de l’organisme', type: 'tel', required: false, help: 'Chiffres uniquement. Ex. : 0523 49 15 15 ou +212 523 49 15 15' },
         { id: 'representant', label: 'Représenté par', type: 'text', required: false, help: 'Personne qui signe la convention pour l’entreprise, si elle est connue.' },
         { id: 'fonction_rep', label: 'Fonction du représentant', type: 'text', required: false },
         { id: 'tuteur', label: 'Tuteur en entreprise', type: 'text', required: true },

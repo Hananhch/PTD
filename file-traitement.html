@@ -108,6 +108,14 @@
     renderPanel();
   }
 
+  // Le lien de signature n'est visible que du back-office : il est envoyé directement à l'adresse de l'encadrant,
+  // jamais à l'étudiant (qui pourrait signer à sa place).
+  function cosignMail(r) {
+    return 'mailto:' + encodeURIComponent(r.cosign.email) + '?subject=' + encodeURIComponent('Convention de stage à signer — ' + r.id) +
+      '&body=' + encodeURIComponent('Bonjour,\n\nLa convention de stage de ' + r.student.name + (r.data.organisme ? ' (' + r.data.organisme + ')' : '') +
+      ' est pré-signée par la direction de l’ENSA Khouribga. Il ne manque que votre signature d’encadrant pédagogique.\n\nVous pouvez la consulter et la signer en ligne avec ce lien personnel :\n' +
+      P.signLink(r) + '\n\nCordialement,\n' + P.SERVICES[r.service]);
+  }
   function renderPanel() {
     const r = selected && P.get(selected);
     $('#panel').classList.toggle('hidden', !r); $('#grid').classList.toggle('has-panel', !!r);
@@ -118,6 +126,7 @@
     else if (r.status === 'en_cours') actions = (r.needsSignature ? '<button class="btn btn-primary" data-act="tosign" data-od-id="btn-to-sign">Envoyer à la signature</button>' : '<button class="btn btn-primary" data-act="ready" data-od-id="btn-ready">Marquer comme prête</button>') + '<button class="btn btn-secondary" data-act="ask">Demander un complément</button><button class="btn btn-danger" data-act="refuse">Refuser</button>';
     else if (r.status === 'info_requise') { const ask = r.history.filter(h => h.status === 'info_requise').slice(-1)[0]; actions = '<div class="waiting" style="width:100%">En attente de la réponse de l’étudiant·e ' + P.fmtRel(ask.at) + '. Le délai cible continue de courir.</div><button class="btn btn-secondary" data-act="remind">Relancer</button><button class="btn btn-ghost" data-act="resume">Reprendre sans réponse</button>'; }
     else if (r.status === 'a_signer' && r.cosign) actions = '<div class="waiting" style="width:100%">Convention pré-signée par la direction. En attente de la signature de l’encadrant pédagogique' + (r.cosign.name ? ' (' + P.esc(r.cosign.name) + ')' : '') + ' : elle sera délivrée automatiquement dès sa signature.' + (r.studentSign ? ' L’étudiant·e a signé.' : '') + '</div>' +
+      (r.cosign.email && r.cosign.url ? '<a class="btn btn-primary" href="' + P.esc(cosignMail(r)) + '" data-od-id="btn-mail-cosign">Envoyer le lien à l’encadrant</a>' : '') +
       '<button class="btn btn-secondary" data-act="copylink" data-od-id="btn-copy-cosign">Copier le lien de signature</button><button class="btn btn-secondary" data-act="back">Renvoyer en traitement</button><button class="btn btn-danger" data-act="refuse">Refuser</button>';
     else if (r.status === 'a_signer') actions = '<div class="waiting" style="width:100%">Document établi, en attente de la signature électronique. L’étudiant·e voit « En attente de signature ».</div><button class="btn btn-primary" data-act="sign" data-od-id="btn-sign">Signer électroniquement et délivrer</button><button class="btn btn-secondary" data-act="back">Renvoyer en traitement</button><button class="btn btn-danger" data-act="refuse">Refuser</button>';
     else actions = '<span class="meta">Demande clôturée le ' + P.fmtDate(r.closedAt) + '.' + (r.instant ? ' Délivrée automatiquement (document pré-signé).' : '') + (r.signature ? ' Signée électroniquement · code <span class="mono">' + P.esc(r.signature.code) + '</span>.' : '') + '</span>';

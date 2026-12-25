@@ -90,7 +90,7 @@ TYPES = {
         F('type_stage', 'Type de stage', 'select', options=documents.STAGE_TYPES, required=True, default='Stage d’ingénieur adjoint'),
         F('organisme', 'Organisme d’accueil', 'text', required=True),
         F('adresse_org', 'Adresse de l’organisme', 'text', required=True),
-        F('tel_org', 'Téléphone de l’organisme', 'text', required=False),
+        F('tel_org', 'Téléphone de l’organisme', 'tel', required=False),
         F('representant', 'Représenté par', 'text', required=False),
         F('fonction_rep', 'Fonction du représentant', 'text', required=False),
         F('tuteur', 'Tuteur en entreprise', 'text', required=True),
@@ -802,9 +802,12 @@ def cosign_view(r, viewer_role):
     if t.get('cosign'):
         data = json.loads(r['data'])
         enc = signed.get('encadrant')
+        # Le lien de signature en ligne n'est jamais transmis à l'étudiant : il pourrait signer à la place
+        # de son encadrant. Seul le service des stages le voit et l'envoie à l'adresse de l'encadrant.
         view['cosign'] = {'name': data.get('encadrant') or '', 'email': data.get('encadrant_email') or '',
                           'signedAt': enc['at'] if enc else None, 'signedBy': enc['name'] if enc else None,
-                          'url': ('/signer.html?ref=' + quote(r['id']) + '&t=' + cosign_token(r['id'])) if r['status'] == 'a_signer' else None}
+                          'url': ('/signer.html?ref=' + quote(r['id']) + '&t=' + cosign_token(r['id']))
+                          if r['status'] == 'a_signer' and viewer_role == 'agent' else None}
     return view
 
 
@@ -863,6 +866,10 @@ def clean_text(value, limit, label):
     return value
 
 
+# Numéro marocain (0 suivi de 9 chiffres) ou international (+ suivi de 8 à 14 chiffres), espaces, points, tirets et parenthèses ignorés.
+PHONE_RE = re.compile(r'^(?:\+\d{8,14}|0\d{9})$')
+
+
 def validate_request_data(type_id, raw, uploaded_fields):
     if type_id not in TYPES:
         raise ApiError(400, 'Type de document inconnu.')
@@ -905,6 +912,10 @@ def validate_request_data(type_id, raw, uploaded_fields):
             v = clean_text(v, 254, f['label'])
             if not EMAIL_RE.match(v):
                 raise ApiError(400, f'{f["label"]} : adresse e-mail invalide.')
+        elif kind == 'tel':
+            v = clean_text(v, 30, f['label'])
+            if not PHONE_RE.match(re.sub(r'[\s.\-()]', '', v)):
+                raise ApiError(400, f'{f["label"]} : numéro de téléphone invalide (ex. 0523 49 15 15 ou +212 523 49 15 15).')
         elif kind == 'date':
             try:
                 date.fromisoformat(v)
@@ -914,7 +925,7 @@ def validate_request_data(type_id, raw, uploaded_fields):
             v = clean_text(v, 1000 if kind == 'textarea' else 200, f['label'])
         data[k] = v
     if data.get('debut') and data.get('fin') and data['fin'] <= data['debut']:
-        raise ApiError(400, 'La date de fin doit suivre la date de début.')
+        raise ApiError(400, 'La date de fin doit être postérieure à la date de début.')
     comment = clean_text(raw.get('commentaire'), 1000, 'Commentaire')
     if comment:
         data['commentaire'] = comment
@@ -1130,7 +1141,7 @@ def update_me(user, payload):
             tel = clean_text(p.get('tel'), 30, 'Téléphone')
             mail2 = clean_text(p.get('mail2'), 254, 'E-mail personnel')
             adr = clean_text(p.get('adr'), 240, 'Adresse postale')
-            if tel and not re.match(r'^(?:\+\d{8,14}|0\d{9})$', re.sub(r'[\s.\-]', '', tel)):
+            if tel and not PHONE_RE.match(re.sub(r'[\s.\-()]', '', tel)):
                 raise ApiError(400, 'Numéro de téléphone non reconnu.')
             if mail2 and not re.match(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$', mail2):
                 raise ApiError(400, 'Adresse e-mail personnelle invalide.')

@@ -107,11 +107,12 @@
         '<div class="field"><label for="ans">Votre réponse</label><textarea id="ans" rows="3" placeholder="Apportez la précision demandée"></textarea><span class="field-error hidden" id="ans-err">Merci de saisir une réponse.</span></div>' +
         '<div class="row-between wrap" style="margin-top:var(--space-3)"><input type="file" id="ans-file" class="body-sm" aria-label="Joindre un fichier"><button class="btn btn-primary" data-od-id="btn-send-complement">Envoyer le complément</button></div></form>';
     } else if (r.status === 'a_signer' && r.cosign) {
-      const link = P.signLink(r), enc = r.cosign.name || 'votre encadrant pédagogique';
-      // Envoi principal : le PDF pré-signé, que l'étudiant joint à son e-mail (un lien mailto ne peut pas joindre de fichier).
-      // Le lien de signature en ligne reste proposé en option.
+      const enc = r.cosign.name || 'votre encadrant pédagogique';
+      // L'étudiant envoie le PDF pré-signé en pièce jointe (un lien mailto ne peut pas joindre de fichier).
+      // Le lien de signature en ligne ne lui est jamais montré : il pourrait signer à la place de son encadrant.
+      // C'est le service des stages qui l'envoie directement à l'adresse de l'encadrant.
       const mail = r.cosign.email ? 'mailto:' + encodeURIComponent(r.cosign.email) + '?subject=' + encodeURIComponent('Convention de stage à signer — ' + r.id) +
-        '&body=' + encodeURIComponent('Bonjour,\n\nVous trouverez ci-joint ma convention de stage (' + (r.data.organisme || '') + '), pré-signée par la direction de l’ENSA Khouribga. Il ne manque que votre signature d’encadrant pédagogique.\n\nSi vous préférez, vous pouvez aussi la signer en ligne :\n' + link + '\n\nMerci,\n' + P.ME.name) : '';
+        '&body=' + encodeURIComponent('Bonjour,\n\nVous trouverez ci-joint ma convention de stage (' + (r.data.organisme || '') + '), pré-signée par la direction de l’ENSA Khouribga. Il ne manque que votre signature d’encadrant pédagogique.\n\nMerci,\n' + P.ME.name) : '';
       // La convention envoyée doit porter la signature de l'étudiant : il signe d'abord, puis télécharge et envoie.
       const signed = !!r.studentSign;
       action = '<div class="action ask" data-od-id="cosign-card"><b>Convention pré-signée par la direction</b><div class="body-sm body-muted">' +
@@ -122,8 +123,7 @@
           (mail ? '<a class="btn btn-secondary btn-sm" href="' + mail + '" data-od-id="btn-mail-encadrant">Écrire à mon encadrant</a>' : '') +
           '<a class="btn btn-ghost btn-sm" href="' + P.documentURL(r) + '" target="_blank" rel="noopener" data-od-id="btn-view-presigned">Voir la convention</a></div>' +
           (mail ? '<div class="body-sm body-muted">« Écrire à mon encadrant » ouvre un e-mail prêt à envoyer : pensez à y joindre le PDF téléchargé.</div>' : '') +
-          '<details class="body-sm" data-od-id="cosign-online"><summary style="cursor:pointer">Option : faire signer en ligne</summary><div class="body-muted" style="margin:6px 0">Votre encadrant peut aussi signer directement en ligne avec ce lien personnel ; la convention complète vous est alors délivrée aussitôt.</div>' +
-          '<div class="linkbox"><input id="cosign-link" readonly value="' + P.esc(link) + '" aria-label="Lien de signature pour l’encadrant"><button class="btn btn-secondary btn-sm" data-copy="cosign-link">Copier</button></div></details>' + studentSignHTML(r)
+          (r.cosign.email ? '<div class="body-sm body-muted">Le ' + P.esc(P.SERVICES[r.service]) + ' peut aussi envoyer à ' + P.esc(enc) + ' un lien personnel pour signer en ligne ; la convention complète vous est alors délivrée aussitôt.</div>' : '') + studentSignHTML(r)
         : '<div class="row wrap" style="gap:8px"><a class="btn btn-ghost btn-sm" href="' + P.documentURL(r) + '" target="_blank" rel="noopener" data-od-id="btn-view-presigned">Voir la convention</a></div>') +
         '</div>';
     } else if (r.status === 'a_signer') {

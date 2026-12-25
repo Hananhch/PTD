@@ -237,9 +237,24 @@
     else if (f.type === 'textarea') ctrl = '<textarea id="' + id + '" data-f="' + f.id + '" rows="3">' + P.esc(v || '') + '</textarea>';
     else if (f.type === 'switch') return '<label class="switch field full" data-od-id="field-' + f.id + '"><span><span class="label" style="font-weight:500;color:var(--fg-2)">' + f.label + '</span>' + (f.help ? '<span class="field-help" style="display:block">' + f.help + '</span>' : '') + '</span><input type="checkbox" data-f="' + f.id + '"' + (v ? ' checked' : '') + '></label>';
     else if (f.type === 'file') ctrl = '<div class="file-drop' + (v ? ' has-file' : '') + '"><span class="icon-chip" aria-hidden="true">' + FILE_ICON + '</span><input type="file" id="' + id + '" data-f="' + f.id + '" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" aria-describedby="' + id + '-name"><label for="' + id + '" class="btn btn-secondary btn-sm file-btn">' + (v ? 'Changer de fichier' : 'Choisir un fichier') + '</label><span class="file-name" id="' + id + '-name">' + fileLabel(v) + '</span></div>';
-    else ctrl = '<input type="' + f.type + '" id="' + id + '" data-f="' + f.id + '" value="' + P.esc(v == null ? '' : v) + '"' + (f.min != null ? ' min="' + f.min + '" max="' + f.max + '"' : '') + '>';
+    else ctrl = '<input type="' + f.type + '" id="' + id + '" data-f="' + f.id + '" value="' + P.esc(v == null ? '' : v) + '"' + (f.min != null ? ' min="' + f.min + '" max="' + f.max + '"' : '') +
+      (f.type === 'tel' ? ' inputmode="tel" autocomplete="tel" maxlength="20" placeholder="0523 49 15 15"' : '') +
+      (f.id === 'fin' && data.debut ? ' min="' + nextDay(data.debut) + '"' : '') + '>';
     return '<div class="field' + full + '" data-od-id="field-' + f.id + '" data-wrap="' + f.id + '"><' + (f.type === 'radio' || f.type === 'checkbox' ? 'span class="label"' : 'label for="' + id + '"') + '>' + f.label + req + '</' + (f.type === 'radio' || f.type === 'checkbox' ? 'span' : 'label') + '>' + ctrl +
       (f.help ? '<span class="field-help">' + f.help + '</span>' : '') + '<span class="field-error hidden" data-err="' + f.id + '"></span></div>';
+  }
+  // Numéro marocain (0 + 9 chiffres) ou international (+ et 8 à 14 chiffres) ; espaces, points, tirets et parenthèses ignorés.
+  const PHONE_RE = /^(?:\+\d{8,14}|0\d{9})$/;
+  const phoneOk = v => PHONE_RE.test(String(v).replace(/[\s.\-()]/g, ''));
+  function nextDay(iso) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); }
+  // Contrôle immédiat des dates, sans attendre l'envoi du formulaire.
+  function checkDates() {
+    const fin = document.getElementById('f-fin'); if (!fin) return;
+    if (data.debut) fin.min = nextDay(data.debut); else fin.removeAttribute('min');
+    const msg = data.fin && data.debut && data.fin <= data.debut ? 'La date de fin doit être postérieure à la date de début.' : '';
+    const err = document.querySelector('[data-err="fin"]'), wrap = document.querySelector('[data-wrap="fin"]');
+    if (err && (msg || !touched)) { err.textContent = msg; err.classList.toggle('hidden', !msg); }
+    if (wrap && (msg || !touched)) wrap.classList.toggle('invalid', !!msg);
   }
   const FILE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M12 18v-6M9 15l3-3 3 3"/></svg>';
   const fileLabel = name => name ? '✓ ' + P.esc(name) : 'PDF, JPEG ou PNG · 5 Mo maximum';
@@ -277,11 +292,18 @@
       drop.querySelector('.file-btn').textContent = data[k] ? 'Changer de fichier' : 'Choisir un fichier';
     }
     else if (f.type === 'number') data[k] = +el.value;
+    else if (f.type === 'tel') {
+      // Seuls les chiffres, « + », espaces, points, tirets et parenthèses sont acceptés à la saisie.
+      const clean = el.value.replace(/[^\d+\s.\-()]/g, '');
+      if (clean !== el.value) { el.value = clean; }
+      data[k] = clean;
+    }
     else data[k] = el.value;
     // Re-rendre seulement si la visibilité change (ne pas casser la saisie en cours)
     const vis = P.typeById(typeId).fields.filter(x => !x.showIf || x.showIf(data)).map(x => x.id).join();
     if (vis !== [...shown].join()) renderFields();
     else if (touched) validate();
+    if (k === 'debut' || k === 'fin') checkDates();
     renderRoute();
   }
 
@@ -342,7 +364,8 @@
       if (f.required && (v == null || (typeof v === 'string' && !v.trim()) || (Array.isArray(v) && !v.length))) msg = f.type === 'checkbox' ? 'Sélectionnez au moins une option.' : f.type === 'file' ? 'Ce justificatif est obligatoire.' : 'Ce champ est obligatoire.';
       else if (f.type === 'number' && (!Number.isInteger(v) || v < f.min || v > f.max)) msg = 'Saisissez un entier entre ' + f.min + ' et ' + f.max + '.';
       else if (f.type === 'email' && v && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) msg = 'Adresse e-mail invalide.';
-      else if (f.id === 'fin' && v && data.debut && v <= data.debut) msg = 'La date de fin doit suivre la date de début.';
+      else if (f.type === 'tel' && v && !phoneOk(v)) msg = 'Numéro de téléphone invalide. Ex. : 0523 49 15 15 ou +212 523 49 15 15.';
+      else if (f.id === 'fin' && v && data.debut && v <= data.debut) msg = 'La date de fin doit être postérieure à la date de début.';
       const err = document.querySelector('[data-err="' + f.id + '"]'), wrap = document.querySelector('[data-wrap="' + f.id + '"]');
       if (err) { err.textContent = msg; err.classList.toggle('hidden', !msg); }
       if (wrap) wrap.classList.toggle('invalid', !!msg);
