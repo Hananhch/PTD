@@ -142,6 +142,7 @@
         (paper ? '' : doc ? '<div class="row wrap" style="gap:8px"><a class="btn btn-secondary" href="' + P.documentURL(r) + '" target="_blank" rel="noopener" data-od-id="btn-open-document">Ouvrir le document</a>' +
           '<a class="btn btn-dark" href="' + P.documentURL(r) + '&telecharger=1" target="_blank" rel="noopener" data-od-id="btn-download">' + P.ICON.download + 'Télécharger le PDF</a></div>'
           : '<button class="btn btn-dark" id="dl" data-od-id="btn-download">' + P.ICON.download + 'Télécharger la démonstration</button>') + '</div>' +
+        (r.validity ? '<div class="verif">Statut du document : ' + P.validityHTML(r) + '</div>' : '') +
         (doc && r.verifyCode ? '<div class="verif">Code de vérification <span class="mono">' + P.esc(r.verifyCode) + '</span> · le QR code imprimé sur le document permet à tout destinataire d’en vérifier l’authenticité.</div>' : '') +
         (r.type === 'convention' ? studentSignHTML(r) : '') + '</div>';
     } else if (r.status === 'refusee') {

@@ -27,6 +27,14 @@
   .p-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .p-sec { margin-top: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--border-soft); }
   .p-sec h3 { font-size: 17px; margin-bottom: var(--space-3); }
+  .trace-tabs { display: flex; gap: 6px; margin-bottom: var(--space-3); }
+  .trace-tabs button { border: 1px solid var(--border-soft); background: var(--surface); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 13px; cursor: pointer; color: var(--fg-2); }
+  .trace-tabs button[aria-pressed="true"] { background: var(--fg-1, #2A0F18); color: #fff; border-color: transparent; }
+  .trace { list-style: none; margin: 0; padding: 0; font-size: var(--text-sm); }
+  .trace li { display: grid; grid-template-columns: 118px 1fr; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+  .trace time { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .trace b { font-weight: 600; }
+  .trace .d { display: block; color: var(--muted); overflow-wrap: anywhere; }
   .kv { display: grid; grid-template-columns: 150px 1fr; font-size: var(--text-sm); margin: 0; }
   .kv dt, .kv dd { margin: 0; padding: 7px 0; border-bottom: 1px solid var(--border); }
   .kv dt { color: var(--muted); }
@@ -116,6 +124,20 @@
       ' est pré-signée par la direction de l’ENSA Khouribga. Il ne manque que votre signature d’encadrant pédagogique.\n\nVous pouvez la consulter et la signer en ligne avec ce lien personnel :\n' +
       P.signLink(r) + '\n\nCordialement,\n' + P.SERVICES[r.service]);
   }
+  // Traçabilité : demandes reçues de l'étudiant et documents qu'il a téléchargés, sur cette demande ou sur toutes.
+  let traceAll = false, traceMore = false;
+  function traceHTML(r) {
+    let j;
+    try { j = P.journal(r.student.id); } catch (e) { return '<p class="body-sm body-muted">Traçabilité indisponible : ' + P.esc(e.message) + '</p>'; }
+    const list = traceAll ? j.actions : j.actions.filter(a => a.ref === r.id);
+    const shown = traceMore ? list : list.slice(0, 12);
+    const when = ts => new Date(ts).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    return '<div class="trace-tabs" role="group" aria-label="Périmètre"><button data-act="trace-one" aria-pressed="' + !traceAll + '">Cette demande</button><button data-act="trace-all" aria-pressed="' + traceAll + '">Toutes ses demandes</button></div>' +
+      (shown.length ? '<ul class="trace">' + shown.map(a => '<li><time>' + when(a.at) + '</time><span><b>' + P.esc(a.label) + '</b>' +
+        (traceAll && a.ref ? ' · <span class="mono">' + P.esc(a.ref) + '</span>' : '') + (a.detail ? '<span class="d">' + P.esc(a.detail) + '</span>' : '') + '</span></li>').join('') + '</ul>'
+        : '<p class="body-sm body-muted">Aucun événement enregistré' + (traceAll ? '.' : ' sur cette demande.') + '</p>') +
+      (list.length > shown.length ? '<button class="btn btn-ghost btn-sm" data-act="trace-more" style="margin-top:8px">Afficher les ' + (list.length - shown.length) + ' suivants</button>' : '');
+  }
   function renderPanel() {
     const r = selected && P.get(selected);
     $('#panel').classList.toggle('hidden', !r); $('#grid').classList.toggle('has-panel', !!r);
@@ -137,9 +159,11 @@
       '<h2>' + t.label + '</h2><p class="body-sm body-muted">' + P.esc(r.student.name) + ' · <span class="num">' + r.student.id + '</span> · ' + P.esc(r.student.programme) + '</p>' +
       '<div class="p-meta"><div><span>Service</span>' + P.SERVICES[r.service] + '</div><div><span>Échéance (' + P.slaOf(r) + ' j ouvrés)</span>' + P.fmtDate(P.dueOf(r)) + ' · ' + P.dueLabel(r) + '</div><div><span>Déposée</span>' + P.fmtTime(r.createdAt) + '</div><div><span>Agent</span>' + (r.agent ? P.esc(r.agent) : 'Non attribuée') + '</div></div>' +
       '<div class="p-actions" data-od-id="panel-actions">' + actions + '</div>' +
+      (r.validity ? '<section class="p-sec" data-od-id="panel-validity"><h3>Validité du document</h3><p class="body-sm" style="margin:0">' + P.validityHTML(r) + '</p></section>' : '') +
       '<section class="p-sec"><h3>Informations saisies</h3><dl class="kv">' + P.dataRows(r).map(([k, v]) => '<dt>' + k + '</dt><dd>' + P.esc(v) + '</dd>').join('') + (r.data.commentaire ? '<dt>Commentaire</dt><dd>' + P.esc(r.data.commentaire) + '</dd>' : '') + '</dl></section>' +
       (r.files && r.files.length ? '<section class="p-sec" data-od-id="panel-files"><h3>Pièces jointes</h3>' + P.attachmentsHTML(r) + '</section>' : '') +
-      '<section class="p-sec"><h3>Historique</h3>' + P.timeline(r, true) + '</section>';
+      '<section class="p-sec"><h3>Historique</h3>' + P.timeline(r, true) + '</section>' +
+      '<section class="p-sec" data-od-id="panel-trace"><h3>Traçabilité de l’étudiant·e</h3>' + traceHTML(r) + '</section>';
   }
 
   // Dialogue d'action
@@ -162,6 +186,8 @@
     const r = P.get(selected); if (!r) return;
     const t = P.typeById(r.type);
     if (a === 'close') { selected = null; render(); return; }
+    if (a === 'trace-one' || a === 'trace-all') { traceAll = a === 'trace-all'; traceMore = false; P.journal(r.student.id, true); renderPanel(); return; }
+    if (a === 'trace-more') { traceMore = true; renderPanel(); return; }
     if (a === 'take') { P.transition(r.id, 'en_cours', '', P.AGENT.name); P.toast('<b>Prise en charge.</b> ' + notifyMsg(r)); render(); return; }
     if (a === 'remind') { P.toast(P.remind(r.id) ? 'Relance enregistrée dans le portail. Aucun e-mail réel n’est envoyé dans ce prototype.' : 'Une relance a déjà été enregistrée aujourd’hui.'); render(); return; }
     if (a === 'tosign') { P.transition(r.id, 'a_signer', '', P.AGENT.name); P.toast('<b>Envoyée à la signature.</b> ' + notifyMsg(r)); render(); return; }
@@ -189,7 +215,7 @@
 
   document.addEventListener('click', e => {
     const tb = e.target.closest('[data-tab]'); if (tb) { tab = tb.dataset.tab; render(); return; }
-    const row = e.target.closest('tr[data-id]'); if (row) { selected = row.dataset.id; render(); return; }
+    const row = e.target.closest('tr[data-id]'); if (row) { if (selected !== row.dataset.id) traceMore = false; selected = row.dataset.id; render(); return; }
     const a = e.target.closest('[data-act]'); if (a) { act(a.dataset.act); return; }
     if (e.target.id === 'scrim') { selected = null; render(); }
   });

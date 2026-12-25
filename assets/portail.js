@@ -164,6 +164,16 @@
     return json;
   }
 
+  // Traçabilité : demandes reçues et documents téléchargés d'un étudiant (back-office uniquement), mis en cache 15 s.
+  const journalCache = {};
+  function journal(studentNo, force) {
+    const hit = journalCache[studentNo];
+    if (!force && hit && Date.now() - hit.t < 15000) return hit.data;
+    const data = call('GET', '/api/etudiants/' + encodeURIComponent(studentNo) + '/journal');
+    journalCache[studentNo] = { t: Date.now(), data };
+    return data;
+  }
+
   const EMPTY = { version: 1, role: null, demo: false, agents: [], requests: [], notifications: [], prefs: {}, profile: null };
   let state, etag = null, snapshot = null;
   function adopt(next) {
@@ -289,6 +299,13 @@
     if (days === 0) return '<span class="late">Aujourd’hui</span>';
     return '<span>' + fmtShort(d) + '</span> <span class="meta">· J-' + days + '</span>';
   }
+  // Statut du document (actif / expiré), identique dans l'espace étudiant, le back-office et la page de vérification.
+  function validityHTML(req) {
+    const v = req.validity; if (!v) return '';
+    const expired = v.etat === 'expire', day = ts => new Date(ts - 1).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+    return '<span class="statut-doc ' + (expired ? 'expire' : 'actif') + '" data-od-id="doc-validity">' + (expired ? 'Expiré' : 'Actif') + '</span> <span class="meta">' +
+      (v.jusquau ? (expired ? 'depuis le ' : 'jusqu’au ') + day(v.jusquau) + ' · ' : 'sans date d’expiration · ') + esc(v.regle) + '</span>';
+  }
   function dataRows(req) {
     const t = typeById(req.type);
     return t.fields.filter(f => !f.showIf || f.showIf(req.data)).map(f => {
@@ -408,7 +425,7 @@
 
   window.P = { DAY, UNIVERSITE, ME, AGENT, AGENTS, SERVICES, TYPES, STATUS, OPEN, CLOSED, typeById, get state() { return state; },
     load, save, reset, logout, get, mineList, unread, createRequest, transition, answerInfo, remind, transfer, downloadDemo, attachmentsHTML, DOC_TYPES, hasDocument, documentURL,
-    isInstant, saveSignature, signRequest, cardURL, hasTempCard, signLink,
+    isInstant, saveSignature, signRequest, cardURL, hasTempCard, signLink, journal,
     addBusinessDays, businessDaysBetween, slaOf, dueOf, isLate, defaultsFor,
-    fmtDate, fmtShort, fmtTime, fmtRel, esc, badge, dueLabel, dataRows, timeline, stepsHTML, ICON, mountStudent, mountAgent, toast, onExternalChange };
+    fmtDate, fmtShort, fmtTime, fmtRel, esc, badge, dueLabel, dataRows, validityHTML, timeline, stepsHTML, ICON, mountStudent, mountAgent, toast, onExternalChange };
 })();

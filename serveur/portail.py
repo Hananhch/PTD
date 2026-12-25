@@ -275,6 +275,16 @@ CREATE TABLE IF NOT EXISTS files (
   uploaded_by INTEGER NOT NULL REFERENCES users(id),
   at INTEGER NOT NULL
 );
+-- Traçabilité : documents téléchargés par l'étudiant (les dépôts de demandes sont déjà tracés dans history).
+CREATE TABLE IF NOT EXISTS journal (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  request_id TEXT,
+  action TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS journal_user ON journal(user_id, at);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -532,7 +542,7 @@ def demo_signature_png(seed):
 
 def seed_requests(c):
     """Jeu de données de démonstration (même scénario que l'ancien prototype navigateur)."""
-    c.execute('DELETE FROM notifications'); c.execute('DELETE FROM history'); c.execute('DELETE FROM files'); c.execute('DELETE FROM requests')
+    c.execute('DELETE FROM notifications'); c.execute('DELETE FROM history'); c.execute('DELETE FROM journal'); c.execute('DELETE FROM files'); c.execute('DELETE FROM requests')
     for f in (DATA_DIR / 'fichiers').glob('*'):
         f.unlink(missing_ok=True)
     r = random.Random(20261015)
@@ -779,6 +789,8 @@ def serialize_requests(where, params, viewer_role):
             'needsSignature': needs_signature(r['type'], r['data']), 'signature': public_signature(r),
             # Délivrée sans agent (une demande traitée par un service avant la délivrance immédiate ne l'est pas).
             'instant': is_instant(r['type'], r['data']) and not r['a_name'], 'verifyCode': public_verify_code(r),
+            # Même statut (actif / expiré) que celui affiché après le scan du QR code.
+            'validity': document_status(r) if public_verify_code(r) or (r['type'] == 'carte' and r['status'] == 'prete') else None,
             **cosign_view(r, viewer_role),
         })
     return out
@@ -1112,6 +1124,37 @@ def answer_info(user, rid, text, upload):
         c.execute("UPDATE requests SET status='en_cours' WHERE id=?", (rid,))
         add_history(c, rid, None, now + 1000, 'Flux automatique', None,
                     'Complément reçu : demande renvoyée à ' + (r['a_name'] or SERVICES[r['service']]), auto=True)
+
+
+# ── Traçabilité des actions de l'étudiant ──────────────────────────────────
+# Deux événements seulement : les demandes reçues par la scolarité et les documents téléchargés par l'étudiant.
+JOURNAL_LABELS = {'depot': 'Demande reçue', 'telechargement': 'Document téléchargé (PDF)'}
+JOURNAL_DEDUP_MS = 60 * 1000  # un téléchargement répété dans la minute n'est noté qu'une fois
+
+
+def log_action(c, user, action, detail='', rid=None):
+    if user is None or user['role'] != 'etudiant':
+        return
+    now = now_ms()
+    if c.execute(
+            'SELECT 1 FROM journal WHERE user_id=? AND action=? AND request_id IS ? AND detail=? AND at > ?',
+            (user['id'], action, rid, detail, now - JOURNAL_DEDUP_MS)).fetchone():
+        return
+    c.execute('INSERT INTO journal(user_id, request_id, action, detail, at) VALUES(?,?,?,?,?)', (user['id'], rid, action, detail, now))
+
+
+def student_journal(student_no, limit=300):
+    """Demandes reçues et documents téléchargés d'un étudiant, du plus récent au plus ancien (réservé au back-office)."""
+    s = db().execute("SELECT id, name, student_no FROM users WHERE student_no = ? AND role = 'etudiant'", (student_no,)).fetchone()
+    if not s:
+        raise ApiError(404, 'Étudiant introuvable.')
+    out = [{'at': j['at'], 'action': j['action'], 'label': JOURNAL_LABELS.get(j['action'], j['action']), 'detail': j['detail'], 'ref': j['request_id']}
+           for j in db().execute('SELECT * FROM journal WHERE user_id = ? ORDER BY at DESC LIMIT ?', (s['id'], limit))]
+    for h in db().execute('''SELECT h.at, h.request_id, r.type, r.service FROM history h JOIN requests r ON r.id = h.request_id
+                             WHERE h.by_id = ? AND h.status = 'soumise' ORDER BY h.at DESC LIMIT ?''', (s['id'], limit)):
+        out.append({'at': h['at'], 'action': 'depot', 'label': JOURNAL_LABELS['depot'], 'detail': TYPES[h['type']]['label'] + ' · ' + SERVICES[h['service']], 'ref': h['request_id']})
+    out.sort(key=lambda a: a['at'], reverse=True)
+    return {'student': {'id': s['student_no'], 'name': s['name']}, 'actions': out[:limit]}
 
 
 def update_me(user, payload):
@@ -1518,6 +1561,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if method == 'GET' and m:
             return self.download(user, m.group(1))
 
+        m = re.fullmatch(r'etudiants/([A-Za-z0-9]{1,30})/journal', route)
+        if method == 'GET' and m:
+            if user['role'] != 'agent':
+                raise ApiError(403, 'Réservé aux agents de la scolarité.')
+            return self.json(200, student_journal(m.group(1)))
+
         m = re.fullmatch(r'demandes/([A-Z0-9\-]{1,30})/document', route)
         if method == 'GET' and m:
             return self.document(user, m.group(1))
@@ -1573,6 +1622,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         presigned = r['status'] == 'a_signer' and TYPES[r['type']].get('cosign')  # convention pré-signée : consultable
         if user['role'] != 'agent' and not presigned and (r['status'] != 'prete' or not documents.has_document(r['type'], data)):
             raise ApiError(403, 'Le document n’est pas encore disponible.')
+        if parse_qs(urlparse(self.path).query).get('telecharger') == ['1']:
+            with tx() as c:
+                log_action(c, user, 'telechargement', TYPES[r['type']]['label'], rid)
         self.render_document(r, preview=r['status'] != 'prete')
 
     def base_url(self):

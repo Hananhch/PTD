@@ -304,6 +304,22 @@ def main():
     st, v = pub.req('GET', f'/api/verifier?ref={rid4}&c={r4["verifyCode"]}')
     check(v['valid'] and len(v['cosigned']) == 2, 'vérification : signatures de l’encadrant et de l’étudiante listées')
     check(v['statut']['etat'] == 'actif' and v['statut']['jusquau'] and 'fin du stage' in v['statut']['regle'], 'vérification : convention active jusqu’à la fin du stage')
+    a4 = next(x for x in agent.state()['requests'] if x['id'] == rid4)
+    check(r4['validity'] == v['statut'] == a4['validity'], 'statut identique : espace étudiant, back-office et vérification')
+    print('Traçabilité : demandes reçues et documents téléchargés')
+    no = ines.state()['me']['id']
+    ines.req('GET', f'/api/demandes/{rid4}/document?telecharger=1', raw=True)
+    st, j = agent.req('GET', f'/api/etudiants/{no}/journal')
+    acts = [(a['action'], a['ref']) for a in j['actions']]
+    check(st == 200 and j['student']['name'] == 'Salma Benali', 'back-office : journal de l’étudiante')
+    check(('depot', rid4) in acts and ('telechargement', rid4) in acts, 'journal : convention reçue puis téléchargée')
+    check({a for a, _ in acts} == {'depot', 'telechargement'}, 'journal : uniquement demandes reçues et téléchargements')
+    check(all(j['actions'][i]['at'] >= j['actions'][i + 1]['at'] for i in range(len(j['actions']) - 1)), 'journal : du plus récent au plus ancien')
+    n = len(j['actions']); ines.req('GET', f'/api/demandes/{rid4}/document', raw=True); ines.req('GET', f'/api/demandes/{rid4}/document?telecharger=1', raw=True)
+    check(len(agent.req('GET', f'/api/etudiants/{no}/journal')[1]['actions']) == n, 'journal : simple consultation non notée, téléchargement répété noté une fois')
+    check(ines.req('GET', f'/api/etudiants/{no}/journal')[0] == 403, 'journal réservé au back-office')
+    check(agent.req('GET', '/api/etudiants/INCONNU0/journal')[0] == 404, 'journal : étudiant inconnu')
+    check(all(x['validity'] is None for x in agent.state()['requests'] if x['status'] in ('soumise', 'en_cours', 'info_requise') and x['type'] != 'carte'), 'pas de statut de validité avant la délivrance')
 
     print('Statut du document : actif ou expiré')
     ms = lambda y, m, d: int(portail.datetime(y, m, d, 12).timestamp() * 1000)

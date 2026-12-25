@@ -487,3 +487,9 @@ input[type=file]::file-selector-button:hover { background: var(--mint); }
   .page-banner { padding: 24px 22px; border-radius: 18px; }
 }
 @media (prefers-reduced-motion: reduce) { .s-main .req-item:hover, .s-main .type-card:hover { transform: none; } }
+
+/* Statut du document : actif ou expiré */
+.statut-doc { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; border-radius: 999px; font-weight: 600; font-size: 13px; }
+.statut-doc::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.statut-doc.actif { background: var(--success-tint); color: var(--success-ink); }
+.statut-doc.expire { background: var(--danger-tint); color: color-mix(in oklab, var(--danger), black 40%); }
