@@ -26,10 +26,16 @@ import os
 import random
 import re
 import secrets
+import smtplib
+import ssl
+from email.message import EmailMessage
+from email.utils import formataddr
 import sqlite3
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -285,6 +291,15 @@ CREATE TABLE IF NOT EXISTS journal (
   at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS journal_user ON journal(user_id, at);
+CREATE TABLE IF NOT EXISTS envois (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  request_id TEXT NOT NULL,
+  to_addr TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  ok INTEGER,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS envois_request ON envois(request_id, at);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -542,7 +557,7 @@ def demo_signature_png(seed):
 
 def seed_requests(c):
     """Jeu de données de démonstration (même scénario que l'ancien prototype navigateur)."""
-    c.execute('DELETE FROM notifications'); c.execute('DELETE FROM history'); c.execute('DELETE FROM journal'); c.execute('DELETE FROM files'); c.execute('DELETE FROM requests')
+    c.execute('DELETE FROM notifications'); c.execute('DELETE FROM history'); c.execute('DELETE FROM journal'); c.execute('DELETE FROM envois'); c.execute('DELETE FROM files'); c.execute('DELETE FROM requests')
     for f in (DATA_DIR / 'fichiers').glob('*'):
         f.unlink(missing_ok=True)
     r = random.Random(20261015)
@@ -843,8 +858,134 @@ def cosign_view(r, viewer_role):
         view['cosign'] = {'name': data.get('encadrant') or '', 'email': data.get('encadrant_email') or '',
                           'signedAt': enc['at'] if enc else None, 'signedBy': enc['name'] if enc else None,
                           'url': ('/signer.html?ref=' + quote(r['id']) + '&t=' + cosign_token(r['id']))
-                          if r['status'] == 'a_signer' and viewer_role == 'agent' else None}
+                          if r['status'] == 'a_signer' and viewer_role == 'agent' else None,
+                          'mail': last_cosign_mail(r['id'], viewer_role)}
     return view
+
+
+# ── Envoi automatique du lien de signature à l'encadrant (e-mail) ───────────
+# Activé seulement si l'envoi est configuré par variables d'environnement (jamais dans le code) :
+#  - par Google Apps Script (HTTPS) : MAIL_WEBHOOK_URL et MAIL_WEBHOOK_SECRET, voir envoi-google.gs.
+#    C'est la voie à utiliser sur l'offre gratuite de Render, qui bloque les ports SMTP ;
+#  - sinon par SMTP : SMTP_HOST, SMTP_PORT (465 par défaut), SMTP_USER, SMTP_PASSWORD
+#    et MAIL_FROM (par défaut SMTP_USER).
+# MAIL_FROM_NAME est le nom affiché de l'expéditeur. Sans configuration, rien n'est envoyé.
+EMAIL_RE = re.compile(r'^[^@\s<>"\r\n]+@[^@\s<>"\r\n]+\.[A-Za-z]{2,}$')
+
+
+def mail_config():
+    name = os.environ.get('MAIL_FROM_NAME', 'Portail Scolarité').replace('\r', ' ').replace('\n', ' ').strip()
+    hook, secret = os.environ.get('MAIL_WEBHOOK_URL', '').strip(), os.environ.get('MAIL_WEBHOOK_SECRET', '').strip()
+    # Le code secret ne doit jamais circuler en clair : HTTPS obligatoire (sauf tests sur ce poste).
+    if secret and re.match(r'https://[^/\s]+/|http://127\.0\.0\.1:\d+/', hook):
+        return {'hook': hook, 'secret': secret, 'name': name}
+    host = os.environ.get('SMTP_HOST', '').strip()
+    sender = (os.environ.get('MAIL_FROM') or os.environ.get('SMTP_USER') or '').strip()
+    if not host or not EMAIL_RE.match(sender):
+        return None
+    try:
+        port = int(os.environ.get('SMTP_PORT') or 465)
+    except ValueError:
+        port = 465
+    return {'host': host, 'port': port, 'user': os.environ.get('SMTP_USER', '').strip(), 'password': os.environ.get('SMTP_PASSWORD', ''),
+            'sender': sender, 'name': name}
+
+
+def send_mail_hook(cfg, to, subject, text):
+    """Envoi par Google Apps Script. Google répond par une redirection vers le résultat, que urllib suit."""
+    body = json.dumps({'secret': cfg['secret'], 'to': to, 'subject': subject, 'text': text, 'name': cfg['name']}).encode()
+    req = urllib.request.Request(cfg['hook'], data=body, method='POST', headers={'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=45) as res:
+            raw = res.read(100_000)
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f'Google a répondu avec l’erreur {e.code} : vérifiez MAIL_WEBHOOK_URL') from None
+    try:
+        out = json.loads(raw)
+    except ValueError:
+        out = None
+    if not isinstance(out, dict):  # page de connexion ou d'erreur au lieu du résultat
+        raise RuntimeError('réponse inattendue de Google : vérifiez l’adresse (/exec) et l’accès « Tout le monde »')
+    if out.get('ok') is not True:
+        raise RuntimeError('envoi refusé par Google : ' + str(out.get('error') or 'raison inconnue'))
+
+
+def send_mail(cfg, to, subject, text):
+    if cfg.get('hook'):
+        return send_mail_hook(cfg, to, subject, text)
+    msg = EmailMessage()
+    msg['From'] = formataddr((cfg['name'], cfg['sender']))
+    msg['To'] = to
+    msg['Subject'] = subject
+    msg.set_content(text)
+    ctx = ssl.create_default_context()
+    if cfg['port'] == 465:
+        server = smtplib.SMTP_SSL(cfg['host'], cfg['port'], timeout=20, context=ctx)
+    else:
+        server = smtplib.SMTP(cfg['host'], cfg['port'], timeout=20)
+    with server:
+        if cfg['port'] != 465:
+            server.ehlo()
+            if server.has_extn('starttls'):
+                server.starttls(context=ctx)
+                server.ehlo()
+        if cfg['user']:
+            server.login(cfg['user'], cfg['password'])
+        server.send_message(msg)
+
+
+def last_cosign_mail(rid, viewer_role):
+    m = db().execute('SELECT * FROM envois WHERE request_id = ? ORDER BY at DESC, id DESC LIMIT 1', (rid,)).fetchone()
+    if not m:
+        return None
+    out = {'at': m['at'], 'ok': None if m['ok'] is None else bool(m['ok']), 'to': m['to_addr']}
+    if viewer_role == 'agent' and m['error']:
+        out['error'] = m['error']
+    return out
+
+
+def send_cosign_mail(rid, base_url, wait=False):
+    """Envoie à l'encadrant (et à lui seul) le lien personnel de signature. Renvoie False si l'envoi est impossible."""
+    cfg = mail_config()
+    r = db().execute('SELECT r.*, s.name AS s_name FROM requests r JOIN users s ON s.id = r.student_id WHERE r.id = ?', (rid,)).fetchone()
+    cos = cosign_of(r) if r else {}
+    # Le lien part une fois la convention signée par l'étudiant, et tant que l'encadrant n'a pas signé.
+    if not cfg or not r or r['status'] != 'a_signer' or not TYPES[r['type']].get('cosign') or 'etudiant' not in cos or 'encadrant' in cos:
+        return False
+    data = json.loads(r['data'])
+    to = (data.get('encadrant_email') or '').strip()
+    if not EMAIL_RE.match(to):
+        return False
+    link = base_url.rstrip('/') + '/signer.html?ref=' + quote(r['id']) + '&t=' + cosign_token(r['id'])
+    enc = (data.get('encadrant') or '').strip()
+    subject = f'Convention de stage à signer — {r["s_name"]} ({r["id"]})'
+    text = (f'Bonjour{" " + enc if enc else ""},\n\n'
+            f'La convention de stage de {r["s_name"]}{" (" + data["organisme"] + ")" if data.get("organisme") else ""} '
+            'est pré-signée par la direction et signée par l’étudiant·e. Il ne manque que votre signature '
+            'd’encadrant pédagogique.\n\n'
+            f'Pour la consulter et la signer en ligne, ouvrez ce lien personnel :\n{link}\n\n'
+            'Ce lien vous est réservé : merci de ne pas le transférer.\n\n'
+            f'Cordialement,\n{SERVICES.get(TYPES[r["type"]]["service"], "Scolarité")}\n')
+    with tx() as c:
+        mid = c.execute('INSERT INTO envois(request_id, to_addr, at, ok) VALUES(?,?,?,NULL)', (rid, to, now_ms())).lastrowid
+
+    def work():
+        ok, err = 1, None
+        try:
+            send_mail(cfg, to, subject, text)
+        except Exception as e:  # réseau, identifiants, port bloqué par l'hébergeur…
+            ok, err = 0, (str(e) if type(e) is RuntimeError else type(e).__name__ + ' : ' + str(e))[:300]
+            print(f'[e-mail] échec de l’envoi à l’encadrant pour {rid} : {err}', file=sys.stderr)
+        with tx() as c:
+            c.execute('UPDATE envois SET ok = ?, error = ? WHERE id = ?', (ok, err, mid))
+            if ok:
+                add_history(c, rid, None, now_ms(), 'Envoi automatique', None,
+                            'Lien de signature envoyé par e-mail à l’encadrant pédagogique.', auto=True)
+    th = threading.Thread(target=work, daemon=True)
+    th.start()
+    if wait:
+        th.join(30)
+    return True
 
 
 def public_signature(r):
@@ -855,7 +996,7 @@ def public_signature(r):
 def state_for(user):
     c = db()
     agents = [row['name'] for row in c.execute("SELECT name FROM users WHERE role='agent' AND active=1 ORDER BY name")]
-    base = {'version': 1, 'role': user['role'], 'demo': meta_get('demo') == '1', 'agents': agents}
+    base = {'version': 1, 'role': user['role'], 'demo': meta_get('demo') == '1', 'agents': agents, 'mailAuto': mail_config() is not None}
     if user['role'] == 'etudiant':
         prefs = json.loads(user['prefs'])
         base.update(
@@ -1618,12 +1759,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
         result = None
         if route == 'demandes' and user['role'] == 'etudiant':
             result = {'id': create_request(user, payload, files)}
+            # Convention déposée déjà signée par l'étudiant : le lien de signature part aussitôt chez l'encadrant.
+            send_cosign_mail(result['id'], self.base_url())
         elif (m := re.fullmatch(r'demandes/([A-Z0-9\-]{1,30})/(\w+)', route)):
             rid, action = m.groups()
             if action == 'complement' and user['role'] == 'etudiant':
                 answer_info(user, rid, payload.get('text'), files.get('fichier'))
             elif action == 'signer' and user['role'] == 'etudiant':
                 student_sign(user, rid)
+                # Convention signée par l'étudiant : le lien de signature part aussitôt chez l'encadrant.
+                send_cosign_mail(rid, self.base_url())
+            elif action == 'mail_encadrant' and user['role'] == 'agent':
+                if not mail_config():
+                    raise ApiError(409, 'L’envoi automatique d’e-mails n’est pas configuré sur ce serveur.')
+                if not send_cosign_mail(rid, self.base_url()):
+                    raise ApiError(409, 'Envoi impossible : convention déjà signée ou e-mail de l’encadrant manquant.')
             elif user['role'] != 'agent':
                 raise ApiError(403, 'Action réservée aux agents de la scolarité.')
             elif action == 'statut':

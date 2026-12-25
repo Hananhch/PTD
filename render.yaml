@@ -18,3 +18,12 @@ services:
       # Rend stables les mots de passe de démonstration, affichés dans les journaux du service.
       - key: PORTAIL_SECRET_DEMO
         generateValue: true
+      # Envoi automatique du lien de signature à l'encadrant (facultatif), par Google Apps Script :
+      # l'offre gratuite bloque les ports SMTP. Voir serveur/envoi-google.gs.
+      # Les deux valeurs se saisissent dans le tableau de bord Render, jamais ici.
+      - key: MAIL_WEBHOOK_URL
+        sync: false
+      - key: MAIL_WEBHOOK_SECRET
+        sync: false
+      - key: MAIL_FROM_NAME
+        value: Portail Scolarité (démo)

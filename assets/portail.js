@@ -254,6 +254,8 @@
   function saveSignature(sig) { mutate('POST', '/api/moi', { signature: sig }); return state.me && state.me.signature; }
   function signRequest(id) { mutate('POST', '/api/demandes/' + encodeURIComponent(id) + '/signer', {}); return get(id); }
   const remind = id => !!(mutate('POST', '/api/demandes/' + encodeURIComponent(id) + '/relance', {}) || {}).ok;
+  // Renvoi (back-office) de l'e-mail contenant le lien de signature à l'encadrant.
+  const mailCosign = id => mutate('POST', '/api/demandes/' + encodeURIComponent(id) + '/mail_encadrant', {});
   function transfer(id, service) { mutate('POST', '/api/demandes/' + encodeURIComponent(id) + '/transfert', { service }); return true; }
 
   // Pièces justificatives réellement déposées (téléchargement contrôlé par le serveur).
@@ -431,7 +433,7 @@
 
   window.P = { DAY, UNIVERSITE, ME, AGENT, AGENTS, SERVICES, TYPES, STATUS, OPEN, CLOSED, typeById, get state() { return state; },
     load, save, reset, logout, get, mineList, unread, createRequest, transition, answerInfo, remind, transfer, downloadDemo, attachmentsHTML, DOC_TYPES, hasDocument, documentURL,
-    isInstant, saveSignature, signRequest, cardURL, hasTempCard, signLink, journal,
+    isInstant, saveSignature, signRequest, cardURL, hasTempCard, signLink, journal, mailCosign,
     addBusinessDays, businessDaysBetween, slaOf, dueOf, isLate, atEncadrant, defaultsFor,
     fmtDate, fmtShort, fmtTime, fmtRel, esc, badge, dueLabel, dataRows, validityHTML, timeline, stepsHTML, ICON, mountStudent, mountAgent, toast, onExternalChange };
 })();

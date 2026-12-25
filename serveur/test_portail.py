@@ -73,6 +73,80 @@ class Client:
         return body
 
 
+class FakeSMTP:
+    """Serveur SMTP minimal en mémoire (aucun e-mail réel n'est envoyé)."""
+    def __init__(self):
+        import socket
+        self.messages, self.sock = [], socket.socket()
+        self.sock.bind(('127.0.0.1', 0)); self.sock.listen(5)
+        self.port = self.sock.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                conn, _ = self.sock.accept()
+            except OSError:
+                return
+            f = conn.makefile('rb')
+            send = lambda s: conn.sendall(s.encode() + b'\r\n')  # noqa: E731
+            send('220 test'); rcpt, data = [], None
+            for raw in f:
+                line = raw.decode('utf-8', 'replace').rstrip('\r\n')
+                if data is not None:
+                    if line == '.':
+                        import email, email.policy
+                        msg = email.message_from_string('\n'.join(data), policy=email.policy.default)
+                        self.messages.append({'to': rcpt, 'data': msg.get_content(), 'subject': str(msg['Subject']), 'from': str(msg['From'])})
+                        rcpt, data = [], None; send('250 ok')
+                    else:
+                        data.append(line)
+                    continue
+                cmd = line[:4].upper()
+                if cmd in ('EHLO', 'HELO'): send('250 test')
+                elif cmd == 'RCPT': rcpt.append(line); send('250 ok')
+                elif cmd == 'DATA': data = []; send('354 go')
+                elif cmd == 'QUIT': send('221 bye'); break
+                else: send('250 ok')
+            conn.close()
+
+    def wait(self, n, timeout=10):
+        import time
+        end = time.time() + timeout
+        while time.time() < end and len(self.messages) < n:
+            time.sleep(.05)
+        time.sleep(.3)  # laisse le serveur enregistrer le résultat
+        return len(self.messages) >= n
+
+    def close(self):
+        self.sock.close()
+
+
+class FakeGoogle:
+    """Imite une application Web Google Apps Script : réponse 302 vers le résultat (aucun e-mail réel)."""
+    def __init__(self, secret):
+        import http.server
+        self.messages, self.mode, outer = [], 'normal', self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a): pass
+
+            def do_POST(self):
+                m = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                good = m.pop('secret') == secret
+                if outer.mode == 'normal' and good: outer.messages.append(m)
+                self.send_response(404 if outer.mode == '404' else 302)
+                self.send_header('Location', '/login' if outer.mode == 'login' else '/ok' if good else '/refus')
+                self.send_header('Content-Length', '0'); self.end_headers()
+
+            def do_GET(self):
+                body = {'/ok': '{"ok": true, "error": null}', '/refus': '{"ok": false, "error": "code secret refusé"}'}.get(self.path, '<html>Connexion</html>').encode()
+                self.send_response(200); self.send_header('Content-Length', str(len(body))); self.end_headers(); self.wfile.write(body)
+        self.srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+        self.url = f'http://127.0.0.1:{self.srv.server_address[1]}/exec'
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+
 def main():
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
     lines = portail.initialise(demo=True)
@@ -412,6 +486,77 @@ def main():
     html = agent.req('GET', f'/api/demandes/{next(iter(seen.values()))}/document?espace=agent', raw=True)[1].decode()
     check('specimen' not in html, 'installation réelle : aucun filigrane')
     check(Client(base, 'public').req('GET', ver)[1]['specimen'] is False, 'installation réelle : vérification normale')
+
+    print('Envoi automatique du lien de signature à l’encadrant')
+    sink = FakeSMTP()
+    ines, agent = Client(base, 'etudiant'), Client(base, 'agent')  # sessions fermées par la réinitialisation de la démo
+    check(ines.login(INES, creds[INES])[0] == 200 and agent.login(SAMIRA, creds[SAMIRA])[0] == 200, 'reconnexion après réinitialisation')
+    ines.req('POST', '/api/moi', {'signature': {'img': sig_img, 'source': 'scan'}})
+    check(agent.state()['mailAuto'] is False, 'sans configuration : envoi automatique désactivé')
+    st, body = ines.req('POST', '/api/demandes', {'type': 'convention', 'data': {**conv, 'organisme': 'Holmarcom'}, 'signature': sig_img}, files={})
+    assert 'result' in body, (st, body.get('error') if isinstance(body, dict) else body)
+    r0 = body['result']['id']
+    check(agent.req('POST', f'/api/demandes/{r0}/mail_encadrant', {})[0] == 409, 'sans configuration : renvoi refusé')
+    check(not sink.wait(1, 1) and next(x for x in agent.state()['requests'] if x['id'] == r0)['cosign']['mail'] is None, 'sans configuration : aucun e-mail envoyé')
+    os.environ.update(SMTP_HOST='127.0.0.1', SMTP_PORT=str(sink.port), MAIL_FROM='portail.test@example.org', MAIL_FROM_NAME='Portail Scolarité (test)')
+    try:
+        st, body = ines.req('POST', '/api/demandes', {'type': 'convention', 'data': {**conv, 'organisme': 'Managem'}, 'signature': sig_img}, files={})
+        r9 = body['result']['id']
+        sink.wait(1)
+        s9 = next(x for x in ines.state()['requests'] if x['id'] == r9)
+        check(len(sink.messages) == 1 and 'h.khalfi@usms.ma' in ' '.join(sink.messages[0]['to']), 'convention signée : e-mail envoyé à l’adresse de l’encadrant')
+        token9 = portail.cosign_token(r9)
+        check(f'/signer.html?ref={r9}&t={token9}' in sink.messages[0]['data'], 'e-mail : lien personnel de signature inclus')
+        check('Salma Benali' in sink.messages[0]['subject'] and 'Portail Scolarité (test)' in sink.messages[0]['from'], 'e-mail : objet et expéditeur')
+        check(s9['cosign']['mail']['ok'] is True and token9 not in json.dumps(ines.state()), 'étudiante : voit l’envoi, jamais le lien')
+        check(agent.req('POST', f'/api/demandes/{r9}/mail_encadrant', {})[0] == 200 and sink.wait(2), 'back-office : renvoi de l’e-mail')
+        check(ines.req('POST', f'/api/demandes/{r9}/mail_encadrant', {})[0] == 403, 'renvoi réservé au back-office')
+        st, body = ines.req('POST', '/api/demandes', {'type': 'convention', 'data': {**conv, 'organisme': 'LafargeHolcim', 'encadrant_email': ''}, 'signature': sig_img}, files={})
+        check(st == 200 and not sink.wait(3, 1.5), 'sans e-mail d’encadrant : rien n’est envoyé')
+    finally:
+        for k in ('SMTP_HOST', 'SMTP_PORT', 'MAIL_FROM', 'MAIL_FROM_NAME'):
+            os.environ.pop(k, None)
+        sink.close()
+
+    print('Envoi par Google Apps Script')
+    import time
+    google = FakeGoogle('code-de-test')
+
+    def resend():
+        """Renvoie l'e-mail depuis le back-office et attend le résultat enregistré."""
+        assert agent.req('POST', f'/api/demandes/{r9}/mail_encadrant', {})[0] == 200
+        for _ in range(100):
+            m = next(x for x in agent.state()['requests'] if x['id'] == r9)['cosign']['mail']
+            if m['ok'] is not None:
+                return m
+            time.sleep(.05)
+        return m
+    try:
+        os.environ.update(MAIL_WEBHOOK_URL=google.url, MAIL_FROM_NAME='Portail Scolarité (test)')
+        check(agent.state()['mailAuto'] is False, 'adresse sans code secret : envoi désactivé')
+        os.environ.update(MAIL_WEBHOOK_SECRET='code-de-test', MAIL_WEBHOOK_URL='http://exemple.org/exec')
+        check(portail.mail_config() is None, 'adresse sans HTTPS : refusée')
+        os.environ.update(MAIL_WEBHOOK_URL=google.url, SMTP_HOST='127.0.0.1', SMTP_PORT='1', MAIL_FROM='portail.test@example.org')
+        check(resend()['ok'] is True and len(google.messages) == 1, 'e-mail envoyé par Google, prioritaire sur SMTP')
+        sent = google.messages[0]
+        check(sent['to'] == 'h.khalfi@usms.ma' and f'/signer.html?ref={r9}&t={token9}' in sent['text'], 'destinataire et lien de signature')
+        check('Salma Benali' in sent['subject'] and sent['name'] == 'Portail Scolarité (test)', 'objet et nom de l’expéditeur')
+        os.environ['MAIL_WEBHOOK_SECRET'] = 'mauvais-code'
+        m = resend()
+        check(m['ok'] is False and 'code secret refusé' in m['error'] and len(google.messages) == 1, 'mauvais code secret : échec affiché à l’agent')
+        check('mauvais-code' not in json.dumps(agent.state()) and google.url not in json.dumps(agent.state()), 'code secret et adresse jamais montrés')
+        os.environ['MAIL_WEBHOOK_SECRET'] = 'code-de-test'
+        google.mode = 'login'
+        m = resend()
+        check(m['ok'] is False and 'Tout le monde' in m['error'], 'accès Google mal réglé : échec expliqué')
+        google.mode = '404'
+        m = resend()
+        check(m['ok'] is False and '404' in m['error'], 'mauvaise adresse : échec expliqué')
+        check(Client(base, 'public').req('GET', '/serveur/envoi-google.gs', raw=True)[0] == 404, 'programme Google non servi par le portail')
+    finally:
+        for k in ('MAIL_WEBHOOK_URL', 'MAIL_WEBHOOK_SECRET', 'MAIL_FROM_NAME', 'SMTP_HOST', 'SMTP_PORT', 'MAIL_FROM'):
+            os.environ.pop(k, None)
+        google.srv.shutdown()
 
     srv.shutdown()
     print(f'\n{ok} vérifications réussies.')

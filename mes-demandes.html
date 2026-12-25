@@ -114,16 +114,22 @@
       const mail = r.cosign.email ? 'mailto:' + encodeURIComponent(r.cosign.email) + '?subject=' + encodeURIComponent('Convention de stage à signer — ' + r.id) +
         '&body=' + encodeURIComponent('Bonjour,\n\nVous trouverez ci-joint ma convention de stage (' + (r.data.organisme || '') + '), pré-signée par la direction de l’ENSA Khouribga. Il ne manque que votre signature d’encadrant pédagogique.\n\nMerci,\n' + P.ME.name) : '';
       // La convention envoyée doit porter la signature de l'étudiant : il signe d'abord, puis télécharge et envoie.
-      const signed = !!r.studentSign;
+      const signed = !!r.studentSign, sent = r.cosign.mail;
+      // Envoi automatique : l'étudiant voit seulement que l'e-mail est parti, jamais le lien.
+      const mailLine = !sent ? '' : sent.ok === true ? '<div class="body-sm" style="color:var(--success-ink)" data-od-id="cosign-mail-sent">✓ Lien de signature envoyé par e-mail à ' + P.esc(enc) + ' le ' + P.fmtDate(sent.at) + '. Il ou elle pourra signer en ligne ; vous serez notifié·e dès la signature.</div>'
+        : sent.ok === null ? '<div class="body-sm body-muted">Envoi de l’e-mail à ' + P.esc(enc) + ' en cours… Rechargez la page dans un instant.</div>'
+        : '<div class="body-sm body-muted">L’e-mail automatique à ' + P.esc(enc) + ' n’a pas pu partir : envoyez-lui la convention vous-même, ou contactez le ' + P.esc(P.SERVICES[r.service]) + '.</div>';
       action = '<div class="action ask" data-od-id="cosign-card"><b>Convention pré-signée par la direction</b><div class="body-sm body-muted">' +
-        (signed ? 'Vous avez signé. Il ne manque que la signature de ' + P.esc(enc) + ' : téléchargez la convention en PDF et envoyez-la-lui en pièce jointe.'
-                : 'Étape 1 : signez la convention. Étape 2 : téléchargez-la en PDF et envoyez-la à ' + P.esc(enc) + '.') + '</div>' +
+        (signed && sent && sent.ok === true ? 'Vous avez signé. Il ne manque que la signature de ' + P.esc(enc) + ', qui a reçu le lien pour signer en ligne.'
+          : signed ? 'Vous avez signé. Il ne manque que la signature de ' + P.esc(enc) + ' : téléchargez la convention en PDF et envoyez-la-lui en pièce jointe.'
+                : P.state.mailAuto && r.cosign.email ? 'Signez la convention : le lien de signature sera aussitôt envoyé par e-mail à ' + P.esc(enc) + '.'
+          : 'Étape 1 : signez la convention. Étape 2 : téléchargez-la en PDF et envoyez-la à ' + P.esc(enc) + '.') + '</div>' +
         (signed ? '' : studentSignHTML(r)) +
         (signed ? '<div class="row wrap" style="gap:8px"><a class="btn btn-primary btn-sm" href="' + P.documentURL(r) + '&telecharger=1" target="_blank" rel="noopener" data-od-id="btn-download-presigned">' + P.ICON.download + 'Télécharger la convention (PDF)</a>' +
           (mail ? '<a class="btn btn-secondary btn-sm" href="' + mail + '" data-od-id="btn-mail-encadrant">Écrire à mon encadrant</a>' : '') +
           '<a class="btn btn-ghost btn-sm" href="' + P.documentURL(r) + '" target="_blank" rel="noopener" data-od-id="btn-view-presigned">Voir la convention</a></div>' +
           (mail ? '<div class="body-sm body-muted">« Écrire à mon encadrant » ouvre un e-mail prêt à envoyer : pensez à y joindre le PDF téléchargé.</div>' : '') +
-          (r.cosign.email ? '<div class="body-sm body-muted">Le ' + P.esc(P.SERVICES[r.service]) + ' peut aussi envoyer à ' + P.esc(enc) + ' un lien personnel pour signer en ligne ; la convention complète vous est alors délivrée aussitôt.</div>' : '') + studentSignHTML(r)
+          mailLine + (sent && sent.ok === true ? '' : r.cosign.email && !P.state.mailAuto ? '<div class="body-sm body-muted">Le ' + P.esc(P.SERVICES[r.service]) + ' peut aussi envoyer à ' + P.esc(enc) + ' un lien personnel pour signer en ligne ; la convention complète vous est alors délivrée aussitôt.</div>' : '') + studentSignHTML(r)
         : '<div class="row wrap" style="gap:8px"><a class="btn btn-ghost btn-sm" href="' + P.documentURL(r) + '" target="_blank" rel="noopener" data-od-id="btn-view-presigned">Voir la convention</a></div>') +
         '</div>';
     } else if (r.status === 'a_signer') {
