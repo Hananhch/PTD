@@ -1238,7 +1238,7 @@ def verify_public(ref, code):
     if not r:
         return bad
     no = r['s_no'] or ''
-    base = {'ref': r['id'], 'label': TYPES[r['type']]['label'], 'holder': r['s_name'], 'programme': r['s_prog'] or '',
+    base = {'specimen': meta_get('demo') == '1', 'ref': r['id'], 'label': TYPES[r['type']]['label'], 'holder': r['s_name'], 'programme': r['s_prog'] or '',
             'studentNo': (no[:3] + '•' * max(0, len(no) - 6) + no[-3:]) if len(no) > 6 else no}
     if r['type'] == 'carte' and hmac.compare_digest(code, card_code(r)):
         expires = r['created_at'] + CARD_DAYS * DAY
@@ -1553,8 +1553,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             verify = {'code': code, 'url': url, 'qr': qr.svg(url)}
         req = {'id': r['id'], 'type': r['type'], 'data': data, 'status': r['status'], 'closed_at': r['closed_at'],
                'signature': sig, 'cosign': cosign_of(r), 'verify': verify}
-        body = documents.render(req, student, draft=preview and not pending, pending=pending).encode()
-        self.send(200, body, 'text/html; charset=utf-8', headers={'Cache-Control': 'no-store', 'Content-Security-Policy': DOC_CSP})
+        self.send_document(documents.render(req, student, draft=preview and not pending, pending=pending))
+
+    def send_document(self, html):
+        if meta_get('demo') == '1':  # données fictives : aucun document ne doit passer pour un original
+            html = documents.specimen(html)
+        self.send(200, html.encode(), 'text/html; charset=utf-8', headers={'Cache-Control': 'no-store', 'Content-Security-Policy': DOC_CSP})
 
     def temp_card(self, user, rid):
         """Carte étudiante provisoire, valable tant que le duplicata est en préparation (30 jours au plus)."""
@@ -1571,9 +1575,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             photo = f'data:{f["mime"]};base64,' + base64.b64encode((DATA_DIR / 'fichiers' / f['id']).read_bytes()).decode()
         code = card_code(r)
         url = self.verify_url(r['id'], code)
-        body = documents.carte_provisoire({'id': r['id'], 'created_at': r['created_at'], 'expires': expires, 'annee': ANNEES[0]},
-                                          student, photo, {'code': code, 'url': url, 'qr': qr.svg(url)}).encode()
-        self.send(200, body, 'text/html; charset=utf-8', headers={'Cache-Control': 'no-store', 'Content-Security-Policy': DOC_CSP})
+        self.send_document(documents.carte_provisoire({'id': r['id'], 'created_at': r['created_at'], 'expires': expires, 'annee': ANNEES[0]},
+                                          student, photo, {'code': code, 'url': url, 'qr': qr.svg(url)}))
 
     def download(self, user, fid):
         f = db().execute('SELECT f.*, r.student_id FROM files f JOIN requests r ON r.id = f.request_id WHERE f.id = ?', (fid,)).fetchone()

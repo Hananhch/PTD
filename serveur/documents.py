@@ -773,6 +773,29 @@ RELEVE_CSS = '''
 EXTRA_CSS += RELEVE_CSS
 
 
+# ── Installation de démonstration ─────────────────────────────────────────
+SPECIMEN_CSS = '''
+.specimen { position: absolute; left: 50%; z-index: 4; transform: translate(-50%, -50%) rotate(-24deg); text-align: center; white-space: nowrap;
+            font: 700 82px/1 Arial, sans-serif; color: rgba(200, 30, 30, .24); pointer-events: none; }
+.specimen span { display: block; margin-top: 8px; font-size: 22px; }
+.specimen.haut { top: 27%; }
+.specimen.bas { top: 72%; }
+.scard .specimen { top: 52%; font-size: 68px; }
+.scard .specimen span { font-size: 18px; }
+'''
+
+
+def specimen(html):
+    """Filigrane « SPÉCIMEN » sur chaque page, et dans la carte provisoire (exportée seule en PNG)."""
+    def mark(cls):
+        return f'<div class="specimen {cls}">SPÉCIMEN<span>Démonstration — sans valeur officielle</span></div>'
+    if '<div class="scard">' in html:
+        html = html.replace('<div class="scard">', '<div class="scard">' + mark('carte'), 1)
+    else:
+        html = html.replace('</section>', mark('haut') + mark('bas') + '</section>')
+    return html.replace('</style>', SPECIMEN_CSS + '</style>', 1)
+
+
 RENDERERS = {'attestation': attestation, 'convention': convention, 'recommandation': recommandation, 'reussite': reussite, 'releve': releve}
 
 

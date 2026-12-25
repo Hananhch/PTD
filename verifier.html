@@ -65,7 +65,9 @@
       if (r.signedBy) rows.push(['Signé électroniquement par', esc(r.signedBy) + ' — ' + esc(r.signedTitle) + '<br><span class="meta">' + time(r.signedAt) + '</span>']);
       (r.cosigned || []).forEach(c => rows.push(['Signé aussi par', esc(c.name) + ' (' + esc(c.role) + ')<br><span class="meta">' + time(c.at) + '</span>']));
     }
-    const head = r.valid
+    const head = r.valid && r.specimen
+      ? '<div class="verdict ko" data-od-id="verify-specimen"><div class="ico">' + KO + '</div><div><h1>Spécimen sans valeur officielle</h1><p>Ce document provient d’une installation de démonstration du portail. Les données sont fictives : il n’a pas été délivré par l’ENSA Khouribga et ne doit pas être accepté.</p></div></div>'
+      : r.valid
       ? '<div class="verdict ok" data-od-id="verify-valid"><div class="ico">' + OK + '</div><div><h1>' + (r.kind === 'carte' ? 'Carte provisoire valide' : 'Document authentique') + '</h1><p>' +
         (r.kind === 'carte' ? 'Cette carte étudiante provisoire a été délivrée par l’ENSA Khouribga et reste valable aujourd’hui. Vérifiez que la photo et le nom correspondent à la personne.' : 'Ce document a bien été délivré par l’ENSA Khouribga et son contenu n’a pas été modifié depuis. Comparez les informations ci-dessous avec le document présenté.') + '</p></div></div>'
       : '<div class="verdict ko" data-od-id="verify-expired"><div class="ico">' + KO + '</div><div><h1>Carte provisoire non valable</h1><p>' + esc(r.reason) + '</p></div></div>';

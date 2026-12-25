@@ -343,6 +343,29 @@ def main():
     check(len(ines.state()['requests']) == 4, 'données de démonstration recréées')
     check(ines.req('POST', '/api/logout', {})[0] == 200 and ines.req('GET', '/api/state')[0] == 401, 'déconnexion : session révoquée')
 
+    print('Filigrane SPÉCIMEN')
+    c = portail.db()
+    docs = c.execute("SELECT * FROM requests WHERE type != 'carte' AND (status IN ('prete', 'a_signer', 'en_cours'))").fetchall()
+    seen = {}
+    for d in docs:
+        if portail.documents.has_document(d['type'], json.loads(d['data'])):
+            seen.setdefault((d['type'], d['status']), d['id'])
+    check({t for t, _ in seen} == set(portail.documents.DOC_TYPES), 'tous les types de documents couverts')
+    for (t, s), rid_ in seen.items():
+        st, html, _ = agent.req('GET', f'/api/demandes/{rid_}/document?espace=agent', raw=True)
+        html = html.decode()
+        check(st == 200 and html.count('class="specimen ') == 2 * html.count('<section class="page'), f'filigrane sur chaque page : {t} ({s})')
+    card = c.execute("SELECT * FROM requests WHERE type = 'carte' AND status NOT IN ('prete', 'refusee') ORDER BY created_at DESC").fetchone()
+    html = agent.req('GET', f"/api/demandes/{card['id']}/carte-provisoire?espace=agent", raw=True)[1].decode()
+    check('<div class="scard"><div class="specimen' in html, 'filigrane dans la carte exportée en PNG')
+    ver = '/api/verifier?ref=' + card['id'] + '&c=' + portail.card_code(card)
+    check(Client(base, 'public').req('GET', ver)[1]['specimen'] is True, 'vérification publique : spécimen signalé')
+    with portail.tx() as t_:
+        portail.meta_set(t_, 'demo', '0')
+    html = agent.req('GET', f'/api/demandes/{next(iter(seen.values()))}/document?espace=agent', raw=True)[1].decode()
+    check('specimen' not in html, 'installation réelle : aucun filigrane')
+    check(Client(base, 'public').req('GET', ver)[1]['specimen'] is False, 'installation réelle : vérification normale')
+
     srv.shutdown()
     print(f'\n{ok} vérifications réussies.')
 
