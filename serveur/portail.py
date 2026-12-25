@@ -478,11 +478,20 @@ def upsert_user(c, email, name, role, password=None, student_no=None, programme=
                      (email, name, role, student_no, programme, service, pw, civil)).lastrowid
 
 
+def demo_password(email_):
+    """Mot de passe d'un compte de démonstration : aléatoire, ou stable d'un démarrage à l'autre si
+    PORTAIL_SECRET_DEMO est défini (hébergement sans disque : la base est recréée à chaque démarrage)."""
+    secret = os.environ.get('PORTAIL_SECRET_DEMO')
+    if not secret:
+        return secrets.token_urlsafe(9)
+    return base64.urlsafe_b64encode(hmac.new(secret.encode(), email_.encode(), hashlib.sha256).digest()[:9]).decode()
+
+
 def create_demo_accounts(c):
     """Crée les comptes de démonstration ; renvoie les identifiants en clair (une seule fois)."""
     lines = []
     for spec, role in [(DEMO_STUDENT, 'etudiant'), (DEMO_STUDENT_2, 'etudiant')] + [(a, 'agent') for a in DEMO_AGENTS]:
-        pw = secrets.token_urlsafe(9)
+        pw = demo_password(spec['email'])
         upsert_user(c, spec['email'], spec['name'], role, pw, spec.get('student_no'), spec.get('programme'), spec.get('service'), spec.get('etat_civil'))
         lines.append(f"{'Étudiant·e' if role == 'etudiant' else 'Agent':12} {spec['email']:34} {pw}")
     r = random.Random(7)
@@ -1615,8 +1624,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 # ── Ligne de commande ──────────────────────────────────────────────────────
 def main(argv=None):
     p = argparse.ArgumentParser(description='Portail Scolarité — serveur')
-    p.add_argument('--host', default='127.0.0.1')
-    p.add_argument('--port', type=int, default=8766)
+    p.add_argument('--host', default='0.0.0.0' if 'PORT' in os.environ else '127.0.0.1')
+    p.add_argument('--port', type=int, default=int(os.environ.get('PORT', 8766)))
     p.add_argument('--sans-demo', action='store_true', help='premier démarrage sans comptes ni données de démonstration')
     p.add_argument('--cookies-secure', action='store_true', help='à activer derrière un proxy HTTPS')
     p.add_argument('--url-publique', help='adresse officielle du portail encodée dans les QR codes (ex. https://portail.ensak.ac.ma)')

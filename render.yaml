@@ -1,0 +1,20 @@
+# Déploiement de démonstration du portail sur Render (offre gratuite).
+# Sans disque persistant : comptes et demandes repartent de zéro à chaque redémarrage,
+# déploiement ou mise en veille (15 minutes sans visite).
+services:
+  - type: web
+    name: portail-ensak
+    runtime: python
+    plan: free
+    region: frankfurt # non modifiable après la création
+    # Aucune dépendance à installer (bibliothèque standard) : on vérifie seulement la syntaxe.
+    buildCommand: python -m compileall -q serveur
+    # L'adresse et le port viennent de la variable PORT fournie par Render.
+    startCommand: python serveur/portail.py --cookies-secure
+    healthCheckPath: /connexion.html
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.14.10
+      # Rend stables les mots de passe de démonstration, affichés dans les journaux du service.
+      - key: PORTAIL_SECRET_DEMO
+        generateValue: true
