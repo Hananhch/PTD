@@ -731,7 +731,7 @@ def seed_requests(c):
     notif(b, bc + 1000, 'prete', 'Document prêt', 'Relevé de notes : document signé disponible en téléchargement.', True)
     notif(cc_, ccc + 60000, 'soumise', 'Demande reçue', 'Relevé de notes (anglais) : transmis au Service des examens.', True)
     notif(cc_, chh[-1][2], 'info_requise', 'Information complémentaire requise', 'Relevé de notes : ' + chh[-1][4], False)
-    notif(d, dc + 1000, 'a_signer', 'Convention pré-signée', 'Convention de stage : pré-signée par la direction. Transmettez le lien de signature à votre encadrant pédagogique depuis « Mes demandes ».', False)
+    notif(d, dc + 1000, 'a_signer', 'Convention pré-signée', 'Convention de stage : pré-signée par la direction. Signez-la, puis envoyez-la à votre encadrant pédagogique depuis « Mes demandes ».', False)
     meta_set(c, 'seq', seq)
 
 

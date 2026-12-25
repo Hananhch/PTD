@@ -135,7 +135,10 @@
   }
   const slaOf = r => { const t = typeById(r.type); return t.sla + (t.extraSla ? t.extraSla(r.data || {}) : 0); };
   const dueOf = r => addBusinessDays(r.createdAt, slaOf(r));
-  const isLate = r => (r.closedAt || Date.now()) > dueOf(r);
+  // Convention de stage (nouveau circuit) : déposée et pré-signée dans l'espace étudiant, puis signée par l'encadrant.
+  // Le service n'a rien à traiter : l'attente ne compte pas comme un retard de la scolarité.
+  const atEncadrant = r => r.status === 'a_signer' && !!r.cosign && !r.cosign.signedAt;
+  const isLate = r => !r.cosign && (r.closedAt || Date.now()) > dueOf(r);
 
   function defaultsFor(type) {
     const d = {};
@@ -291,8 +294,11 @@
     return 'le ' + fmtShort(ts);
   }
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const badge = st => '<span class="badge st-' + st + '">' + STATUS[st].short + '</span>';
+  // Le second argument (facultatif) précise le badge d'une convention en attente de l'encadrant.
+  const badge = (st, r) => r && atEncadrant(r) ? '<span class="badge st-a_signer">Chez l’encadrant</span>' : '<span class="badge st-' + st + '">' + STATUS[st].short + '</span>';
   function dueLabel(r) {
+    if (atEncadrant(r)) return '<span class="meta">Attente encadrant · ' + fmtRel(r.history.filter(h => h.status === 'a_signer').slice(-1)[0]?.at || r.createdAt) + '</span>';
+    if (r.cosign && CLOSED.includes(r.status)) return '<span class="meta">Signée par l’encadrant</span>';
     if (CLOSED.includes(r.status)) return r.closedAt <= dueOf(r) ? '<span class="meta">Dans le délai</span>' : '<span class="late">Hors délai</span>';
     const d = dueOf(r), days = Math.ceil((d - Date.now()) / DAY);
     if (days < 0) return '<span class="late">En retard de ' + (-days) + ' j</span>';
@@ -426,6 +432,6 @@
   window.P = { DAY, UNIVERSITE, ME, AGENT, AGENTS, SERVICES, TYPES, STATUS, OPEN, CLOSED, typeById, get state() { return state; },
     load, save, reset, logout, get, mineList, unread, createRequest, transition, answerInfo, remind, transfer, downloadDemo, attachmentsHTML, DOC_TYPES, hasDocument, documentURL,
     isInstant, saveSignature, signRequest, cardURL, hasTempCard, signLink, journal,
-    addBusinessDays, businessDaysBetween, slaOf, dueOf, isLate, defaultsFor,
+    addBusinessDays, businessDaysBetween, slaOf, dueOf, isLate, atEncadrant, defaultsFor,
     fmtDate, fmtShort, fmtTime, fmtRel, esc, badge, dueLabel, dataRows, validityHTML, timeline, stepsHTML, ICON, mountStudent, mountAgent, toast, onExternalChange };
 })();

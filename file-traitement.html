@@ -89,7 +89,7 @@
 <script>
 (function () {
   const $ = s => document.querySelector(s);
-  const TABS = [['active', 'Actives', r => P.OPEN.includes(r.status)], ['soumise', 'À prendre en charge', r => r.status === 'soumise'], ['en_cours', 'En cours', r => r.status === 'en_cours'], ['info_requise', 'Complément demandé', r => r.status === 'info_requise'], ['a_signer', 'À signer', r => r.status === 'a_signer'], ['late', 'En retard', r => P.OPEN.includes(r.status) && P.isLate(r)], ['closed', 'Clôturées', r => P.CLOSED.includes(r.status)]];
+  const TABS = [['active', 'Actives', r => P.OPEN.includes(r.status) && !P.atEncadrant(r)], ['soumise', 'À prendre en charge', r => r.status === 'soumise'], ['en_cours', 'En cours', r => r.status === 'en_cours'], ['info_requise', 'Complément demandé', r => r.status === 'info_requise'], ['a_signer', 'À signer', r => r.status === 'a_signer' && !P.atEncadrant(r)], ['encadrant', 'Chez l’encadrant', P.atEncadrant], ['late', 'En retard', r => P.OPEN.includes(r.status) && P.isLate(r)], ['closed', 'Clôturées', r => P.CLOSED.includes(r.status)]];
   let tab = 'active', selected = null;
   $('#svc').innerHTML = '<option value="">Tous les services</option>' + Object.entries(P.SERVICES).map(([k, v]) => '<option value="' + k + '">' + v + '</option>').join('');
   $('#typ').innerHTML = '<option value="">Tous les documents</option>' + P.TYPES.map(t => '<option value="' + t.id + '">' + t.label + '</option>').join('');
@@ -111,7 +111,7 @@
     $('#rows').innerHTML = rows.length ? rows.map(r => '<tr data-id="' + r.id + '" aria-selected="' + (r.id === selected) + '" tabindex="0" data-od-id="row-' + r.id + '">' +
       '<td class="mono">' + r.id + '</td><td class="who"><b>' + P.esc(r.student.name) + '</b><span class="sub">' + P.esc(r.student.programme) + '</span></td>' +
       '<td>' + P.typeById(r.type).label + '</td><td class="col-service">' + P.SERVICES[r.service] + '</td>' +
-      '<td class="col-date num">' + P.fmtShort(r.createdAt) + '</td><td class="num">' + P.dueLabel(r) + '</td><td>' + P.badge(r.status) + '</td><td class="col-agent">' + (r.agent ? P.esc(r.agent) : '<span class="meta">—</span>') + '</td></tr>').join('')
+      '<td class="col-date num">' + P.fmtShort(r.createdAt) + '</td><td class="num">' + P.dueLabel(r) + '</td><td>' + P.badge(r.status, r) + '</td><td class="col-agent">' + (r.agent ? P.esc(r.agent) : '<span class="meta">—</span>') + '</td></tr>').join('')
       : '<tr><td colspan="8" class="empty">Aucune demande ne correspond à ces filtres.</td></tr>';
     renderPanel();
   }
@@ -155,7 +155,7 @@
     if (P.hasTempCard(r)) actions += '<a class="btn btn-ghost" href="' + P.cardURL(r) + '" target="_blank" rel="noopener" data-od-id="btn-temp-card">Carte provisoire</a>';
     if (P.OPEN.includes(r.status)) actions += '<button class="btn btn-ghost" data-act="transfer">Transférer</button>';
     if (P.DOC_TYPES.includes(r.type)) actions += '<a class="btn btn-ghost" href="' + P.documentURL(r) + '" target="_blank" rel="noopener" data-od-id="btn-document">' + P.ICON.download + (r.status === 'prete' ? 'Imprimer le document' : r.status === 'a_signer' ? (r.cosign ? 'Voir la convention pré-signée' : 'Relire avant signature') : 'Aperçu du document') + '</a>';
-    $('#panel').innerHTML = '<div class="row"><span class="mono meta">' + r.id + '</span>' + P.badge(r.status) + '<button class="btn btn-ghost btn-sm close-panel" data-act="close" aria-label="Fermer le panneau">Fermer</button></div>' +
+    $('#panel').innerHTML = '<div class="row"><span class="mono meta">' + r.id + '</span>' + P.badge(r.status, r) + '<button class="btn btn-ghost btn-sm close-panel" data-act="close" aria-label="Fermer le panneau">Fermer</button></div>' +
       '<h2>' + t.label + '</h2><p class="body-sm body-muted">' + P.esc(r.student.name) + ' · <span class="num">' + r.student.id + '</span> · ' + P.esc(r.student.programme) + '</p>' +
       '<div class="p-meta"><div><span>Service</span>' + P.SERVICES[r.service] + '</div><div><span>Échéance (' + P.slaOf(r) + ' j ouvrés)</span>' + P.fmtDate(P.dueOf(r)) + ' · ' + P.dueLabel(r) + '</div><div><span>Déposée</span>' + P.fmtTime(r.createdAt) + '</div><div><span>Agent</span>' + (r.agent ? P.esc(r.agent) : 'Non attribuée') + '</div></div>' +
       '<div class="p-actions" data-od-id="panel-actions">' + actions + '</div>' +
