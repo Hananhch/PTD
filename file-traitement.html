@@ -27,6 +27,9 @@
   .p-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
   .p-sec { margin-top: var(--space-5); padding-top: var(--space-5); border-top: 1px solid var(--border-soft); }
   .p-sec h3 { font-size: 17px; margin-bottom: var(--space-3); }
+  .dl { display: block; margin-top: 4px; font-size: 12px; white-space: nowrap; }
+  .dl.yes { color: var(--success-ink); } .dl.no { color: var(--muted); }
+  .act { font-weight: 600; font-size: 13px; } .act.dl { display: inline; color: var(--success-ink); } .act.depot { color: var(--fg-1); }
   .trace-tabs { display: flex; gap: 6px; margin-bottom: var(--space-3); }
   .trace-tabs button { border: 1px solid var(--border-soft); background: var(--surface); border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 13px; cursor: pointer; color: var(--fg-2); }
   .trace-tabs button[aria-pressed="true"] { background: var(--fg-1, #2A0F18); color: #fff; border-color: transparent; }
@@ -73,7 +76,7 @@
     <div class="q-grid" id="grid">
       <div class="card card-flush table-wrap">
         <table class="table" data-od-id="queue-table">
-          <thead><tr><th>Référence</th><th>Étudiant·e</th><th>Document</th><th class="col-service">Service</th><th class="col-date">Déposée</th><th>Échéance</th><th>Statut</th><th class="col-agent">Agent</th></tr></thead>
+          <thead id="thead"><tr><th>Référence</th><th>Étudiant·e</th><th>Document</th><th class="col-service">Service</th><th class="col-date">Déposée</th><th>Échéance</th><th>Statut</th><th class="col-agent">Agent</th></tr></thead>
           <tbody id="rows"></tbody>
         </table>
       </div>
@@ -90,6 +93,24 @@
 (function () {
   const $ = s => document.querySelector(s);
   const TABS = [['active', 'Actives', r => P.OPEN.includes(r.status) && !P.atEncadrant(r)], ['soumise', 'À prendre en charge', r => r.status === 'soumise'], ['en_cours', 'En cours', r => r.status === 'en_cours'], ['info_requise', 'Complément demandé', r => r.status === 'info_requise'], ['a_signer', 'À signer', r => r.status === 'a_signer' && !P.atEncadrant(r)], ['encadrant', 'Chez l’encadrant', P.atEncadrant], ['late', 'En retard', r => P.OPEN.includes(r.status) && P.isLate(r)], ['closed', 'Clôturées', r => P.CLOSED.includes(r.status)]];
+  // Activité des étudiants : demandes reçues et documents téléchargés, du plus récent au plus ancien.
+  const ACT_DAYS = 7;
+  function activity(list) {
+    const ev = [];
+    list.forEach(r => {
+      ev.push({ at: r.createdAt, kind: 'depot', r });
+      (r.downloads || []).forEach(at => ev.push({ at, kind: 'dl', r }));
+    });
+    return ev.sort((a, b) => b.at - a.at);
+  }
+  const HEAD_REQ = '<tr><th>Référence</th><th>Étudiant·e</th><th>Document</th><th class="col-service">Service</th><th class="col-date">Déposée</th><th>Échéance</th><th>Statut</th><th class="col-agent">Agent</th></tr>';
+  const HEAD_ACT = '<tr><th>Date</th><th>Étudiant·e</th><th>Action</th><th>Document</th><th class="col-service">Service</th><th>Référence</th><th>Statut</th><th class="col-agent">Agent</th></tr>';
+  // Sous le statut d'une demande délivrée : le document a-t-il été téléchargé par l'étudiant ?
+  function dlLine(r) {
+    if (r.status !== 'prete' || !P.hasDocument(r)) return '';
+    const d = r.downloads || [];
+    return '<span class="dl ' + (d.length ? 'yes' : 'no') + '">' + (d.length ? '⬇ Téléchargé' + (d.length > 1 ? ' ×' + d.length : '') + ' · ' + P.fmtShort(d[d.length - 1]) : 'Pas encore téléchargé') + '</span>';
+  }
   let tab = 'active', selected = null;
   $('#svc').innerHTML = '<option value="">Tous les services</option>' + Object.entries(P.SERVICES).map(([k, v]) => '<option value="' + k + '">' + v + '</option>').join('');
   // Chaque agent arrive sur les demandes de son service ; « Tous les services » reste disponible.
@@ -107,13 +128,26 @@
     const open = all.filter(r => P.OPEN.includes(r.status));
     const k = [['soumise', 'À prendre en charge', open.filter(r => r.status === 'soumise').length], ['en_cours', 'En cours', open.filter(r => r.status === 'en_cours').length], ['info_requise', 'En attente étudiant·e', open.filter(r => r.status === 'info_requise').length], ['late', 'En retard sur le délai cible', open.filter(P.isLate).length]];
     $('#kpis').innerHTML = k.map(([id, l, n]) => '<button class="kpi' + (id === 'late' && n ? ' danger' : '') + '" data-tab="' + id + '" data-od-id="kpi-' + id + '"><span>' + l + '</span><b class="num">' + n + '</b></button>').join('');
-    $('#tabs').innerHTML = TABS.map(([id, l, fn]) => '<button class="tab" role="tab" data-tab="' + id + '" aria-selected="' + (id === tab) + '">' + l + ' <span class="count">' + all.filter(fn).length + '</span></button>').join('');
+    const ev = activity(all), recent = ev.filter(e => e.at > Date.now() - ACT_DAYS * P.DAY);
+    $('#tabs').innerHTML = TABS.map(([id, l, fn]) => '<button class="tab" role="tab" data-tab="' + id + '" aria-selected="' + (id === tab) + '">' + l + ' <span class="count">' + all.filter(fn).length + '</span></button>').join('') +
+      '<button class="tab" role="tab" data-tab="activite" aria-selected="' + (tab === 'activite') + '" data-od-id="tab-activity">Activité des étudiants <span class="count">' + recent.length + '</span></button>';
+    $('#thead').innerHTML = tab === 'activite' ? HEAD_ACT : HEAD_REQ;
+    if (tab === 'activite') {
+      $('#rows').innerHTML = recent.length ? recent.map(e => { const r = e.r; return '<tr data-id="' + r.id + '" aria-selected="' + (r.id === selected) + '" tabindex="0">' +
+        '<td class="num">' + P.fmtTime(e.at) + '</td><td class="who"><b>' + P.esc(r.student.name) + '</b><span class="sub">' + P.esc(r.student.id) + '</span></td>' +
+        '<td>' + (e.kind === 'dl' ? '<span class="act dl">⬇ Document téléchargé</span>' : '<span class="act depot">Demande reçue</span>') + '</td>' +
+        '<td>' + P.typeById(r.type).label + '</td><td class="col-service">' + P.SERVICES[r.service] + '</td><td class="mono">' + r.id + '</td>' +
+        '<td>' + P.badge(r.status, r) + '</td><td class="col-agent">' + (r.agent ? P.esc(r.agent) : '<span class="meta">—</span>') + '</td></tr>'; }).join('')
+        : '<tr><td colspan="8" class="empty">Aucune activité des étudiants ces ' + ACT_DAYS + ' derniers jours pour ces filtres.</td></tr>';
+      renderPanel();
+      return;
+    }
     let rows = all.filter(TABS.find(t => t[0] === tab)[2]);
     rows.sort(tab === 'closed' ? (a, b) => b.closedAt - a.closedAt : (a, b) => P.dueOf(a) - P.dueOf(b));
     $('#rows').innerHTML = rows.length ? rows.map(r => '<tr data-id="' + r.id + '" aria-selected="' + (r.id === selected) + '" tabindex="0" data-od-id="row-' + r.id + '">' +
       '<td class="mono">' + r.id + '</td><td class="who"><b>' + P.esc(r.student.name) + '</b><span class="sub">' + P.esc(r.student.programme) + '</span></td>' +
       '<td>' + P.typeById(r.type).label + '</td><td class="col-service">' + P.SERVICES[r.service] + '</td>' +
-      '<td class="col-date num">' + P.fmtShort(r.createdAt) + '</td><td class="num">' + P.dueLabel(r) + '</td><td>' + P.badge(r.status, r) + '</td><td class="col-agent">' + (r.agent ? P.esc(r.agent) : '<span class="meta">—</span>') + '</td></tr>').join('')
+      '<td class="col-date num">' + P.fmtShort(r.createdAt) + '</td><td class="num">' + P.dueLabel(r) + '</td><td>' + P.badge(r.status, r) + dlLine(r) + '</td><td class="col-agent">' + (r.agent ? P.esc(r.agent) : '<span class="meta">—</span>') + '</td></tr>').join('')
       : '<tr><td colspan="8" class="empty">' + (tab === 'active' && $('#svc').value === 'centrale' && !$('#q').value
           ? 'Aucune demande à traiter : les attestations de scolarité sont délivrées automatiquement, déjà signées, dès leur dépôt.'
           : 'Aucune demande ne correspond à ces filtres.') + '</td></tr>';

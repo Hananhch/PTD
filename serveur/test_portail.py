@@ -317,6 +317,8 @@ def main():
     check(all(j['actions'][i]['at'] >= j['actions'][i + 1]['at'] for i in range(len(j['actions']) - 1)), 'journal : du plus récent au plus ancien')
     n = len(j['actions']); ines.req('GET', f'/api/demandes/{rid4}/document', raw=True); ines.req('GET', f'/api/demandes/{rid4}/document?telecharger=1', raw=True)
     check(len(agent.req('GET', f'/api/etudiants/{no}/journal')[1]['actions']) == n, 'journal : simple consultation non notée, téléchargement répété noté une fois')
+    check(next(x for x in agent.state()['requests'] if x['id'] == rid4)['downloads'], 'file de traitement : téléchargement visible par l’agent')
+    check('downloads' not in next(x for x in ines.state()['requests'] if x['id'] == rid4), 'téléchargements non exposés dans l’espace étudiant')
     check(ines.req('GET', f'/api/etudiants/{no}/journal')[0] == 403, 'journal réservé au back-office')
     check(agent.req('GET', '/api/etudiants/INCONNU0/journal')[0] == 404, 'journal : étudiant inconnu')
     check(all(x['validity'] is None for x in agent.state()['requests'] if x['status'] in ('soumise', 'en_cours', 'info_requise') and x['type'] != 'carte'), 'pas de statut de validité avant la délivrance')

@@ -701,6 +701,15 @@ def seed_requests(c):
         ca = agent_for('carte'); cc = now - DAY - 2 * 3_600_000
         insert('carte', others[len(others) // 2], defaults_for('carte'), cc, 'en_cours', ca, None, [('en_cours', 0, cc + 3 * 3_600_000, ca, '')])
 
+    # Traçabilité de démonstration : la plupart des documents délivrés ont été téléchargés par l'étudiant.
+    for q in c.execute("SELECT id, student_id, closed_at, type FROM requests WHERE status = 'prete' AND closed_at IS NOT NULL").fetchall():
+        if q['type'] in documents.DOC_TYPES and r.random() < .75:
+            at = q['closed_at'] + int((.2 + r.random() * 30) * 3_600_000)
+            for k in range(1 + (r.random() < .2)):
+                if at + k * DAY < now:
+                    c.execute("INSERT INTO journal(user_id, request_id, action, detail, at) VALUES(?,?,'telechargement',?,?)",
+                              (q['student_id'], q['id'], TYPES[q['type']]['label'], at + k * DAY))
+
     me = c.execute('SELECT id, name FROM users WHERE email = ?', (DEMO_STUDENT['email'],)).fetchone()
     if not me:
         return
@@ -787,6 +796,11 @@ def serialize_requests(where, params, viewer_role):
         hist.setdefault(h['request_id'], []).append(item)
     for f in c.execute(f'SELECT id, request_id, field, name, size FROM files WHERE request_id IN ({marks}) ORDER BY at', ids):
         files.setdefault(f['request_id'], []).append({'id': f['id'], 'field': f['field'], 'name': f['name'], 'size': f['size']})
+    # Traçabilité (back-office) : dates des téléchargements du document par l'étudiant.
+    downloads = {}
+    if viewer_role == 'agent':
+        for j in c.execute(f"SELECT request_id, at FROM journal WHERE action = 'telechargement' AND request_id IN ({marks}) ORDER BY at", ids):
+            downloads.setdefault(j['request_id'], []).append(j['at'])
     out = []
     for r in rows:
         out.append({
@@ -801,6 +815,7 @@ def serialize_requests(where, params, viewer_role):
             # Même statut (actif / expiré) que celui affiché après le scan du QR code.
             'validity': document_status(r) if public_verify_code(r) or (r['type'] == 'carte' and r['status'] == 'prete') else None,
             **cosign_view(r, viewer_role),
+            **({'downloads': downloads.get(r['id'], [])} if viewer_role == 'agent' else {}),
         })
     return out
 
