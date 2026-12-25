@@ -549,6 +549,9 @@ def seed_requests(c):
     now = now_ms()
     agents = {row['name']: row['id'] for row in c.execute("SELECT id, name FROM users WHERE role='agent'")}
     agent_names = [a['name'] for a in DEMO_AGENTS if a['name'] in agents] or list(agents)
+    # Chaque demande est traitée par l'agent de son service (l'accueil relève de la scolarité centrale).
+    agent_of = {a['service']: a['name'] for a in DEMO_AGENTS if a['name'] in agents}
+    agent_for = lambda tid: agent_of.get(TYPES[tid]['service']) or agent_of.get('centrale') or r.choice(agent_names)
     others = [dict(row) for row in c.execute("SELECT id, name FROM users WHERE role='etudiant' AND password IS NULL")]
     seq = 300
     weights = [('attestation', .26), ('releve', .30), ('convention', .14), ('recommandation', .08), ('reussite', .10), ('carte', .12)]
@@ -660,12 +663,13 @@ def seed_requests(c):
             presigned_convention(student, data, created, created + int((1 + r.random() * min(age - 1, 10)) * DAY) if signed else None)
             continue
         sla = sla_of(tid, data)
-        agent = r.choice(agent_names)
+        agent = agent_for(tid)
         take_at = min(now - 3_600_000, add_business_days(created, 1) - int(r.random() * 20) * 3_600_000)
         hist, status, closed, assigned = [], 'soumise', None, None
-        if age > 16:
-            proc = max(1, round(sla * (0.3 + r.random() * 1.2)))
-            closed = min(now - DAY, add_business_days(created, proc))
+        if add_business_days(created, sla) <= now:
+            # Délai cible écoulé : la demande est clôturée, dans le délai dans près de 9 cas sur 10.
+            proc = max(1, round(sla * (0.3 + r.random() * 0.7))) if r.random() < .88 else sla + 1 + int(r.random() * 3)
+            closed = max(created + 2 * 3_600_000, min(now - 3_600_000, add_business_days(created, proc)))
             assigned = agent
             hist.append(('en_cours', 0, min(take_at, closed - 3_600_000), agent, ''))
             refused = r.random() < .1
@@ -691,6 +695,11 @@ def seed_requests(c):
             assigned, status = agent, 'en_cours'
             hist.append(('en_cours', 0, take_at, agent, ''))
         insert(tid, student, data, created, status, assigned, closed, hist)
+
+    # Un duplicata récent, en cours de fabrication : sa carte provisoire est encore valable.
+    if others:
+        ca = agent_for('carte'); cc = now - DAY - 2 * 3_600_000
+        insert('carte', others[len(others) // 2], defaults_for('carte'), cc, 'en_cours', ca, None, [('en_cours', 0, cc + 3 * 3_600_000, ca, '')])
 
     me = c.execute('SELECT id, name FROM users WHERE email = ?', (DEMO_STUDENT['email'],)).fetchone()
     if not me:
@@ -844,7 +853,7 @@ def state_for(user):
             prefs=prefs, profile=json.loads(user['profile']) if user['profile'] else None)
     else:
         base.update(
-            agent={'name': user['name'], 'initials': initials(user['name']), 'service': SERVICES.get(user['service'], 'Scolarité')},
+            agent={'name': user['name'], 'initials': initials(user['name']), 'service': SERVICES.get(user['service'], 'Scolarité'), 'serviceId': user['service'] or ''},
             requests=serialize_requests('1 = 1', (), 'agent'),
             notifications=[], prefs={}, profile=None)
     return base

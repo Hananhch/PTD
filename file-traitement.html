@@ -92,6 +92,8 @@
   const TABS = [['active', 'Actives', r => P.OPEN.includes(r.status) && !P.atEncadrant(r)], ['soumise', 'À prendre en charge', r => r.status === 'soumise'], ['en_cours', 'En cours', r => r.status === 'en_cours'], ['info_requise', 'Complément demandé', r => r.status === 'info_requise'], ['a_signer', 'À signer', r => r.status === 'a_signer' && !P.atEncadrant(r)], ['encadrant', 'Chez l’encadrant', P.atEncadrant], ['late', 'En retard', r => P.OPEN.includes(r.status) && P.isLate(r)], ['closed', 'Clôturées', r => P.CLOSED.includes(r.status)]];
   let tab = 'active', selected = null;
   $('#svc').innerHTML = '<option value="">Tous les services</option>' + Object.entries(P.SERVICES).map(([k, v]) => '<option value="' + k + '">' + v + '</option>').join('');
+  // Chaque agent arrive sur les demandes de son service ; « Tous les services » reste disponible.
+  if (P.AGENT.serviceId && P.SERVICES[P.AGENT.serviceId]) $('#svc').value = P.AGENT.serviceId;
   $('#typ').innerHTML = '<option value="">Tous les documents</option>' + P.TYPES.map(t => '<option value="' + t.id + '">' + t.label + '</option>').join('');
 
   function base() {
@@ -112,7 +114,9 @@
       '<td class="mono">' + r.id + '</td><td class="who"><b>' + P.esc(r.student.name) + '</b><span class="sub">' + P.esc(r.student.programme) + '</span></td>' +
       '<td>' + P.typeById(r.type).label + '</td><td class="col-service">' + P.SERVICES[r.service] + '</td>' +
       '<td class="col-date num">' + P.fmtShort(r.createdAt) + '</td><td class="num">' + P.dueLabel(r) + '</td><td>' + P.badge(r.status, r) + '</td><td class="col-agent">' + (r.agent ? P.esc(r.agent) : '<span class="meta">—</span>') + '</td></tr>').join('')
-      : '<tr><td colspan="8" class="empty">Aucune demande ne correspond à ces filtres.</td></tr>';
+      : '<tr><td colspan="8" class="empty">' + (tab === 'active' && $('#svc').value === 'centrale' && !$('#q').value
+          ? 'Aucune demande à traiter : les attestations de scolarité sont délivrées automatiquement, déjà signées, dès leur dépôt.'
+          : 'Aucune demande ne correspond à ces filtres.') + '</td></tr>';
     renderPanel();
   }
 
