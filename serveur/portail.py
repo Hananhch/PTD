@@ -1595,6 +1595,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if method == 'GET' and m:
             return self.document(user, m.group(1))
 
+        # Signal envoyé par le bouton « Télécharger le PDF » de la page du document (traçabilité).
+        m = re.fullmatch(r'demandes/([A-Z0-9\-]{1,30})/telechargement', route)
+        if method == 'GET' and m:
+            r = db().execute('SELECT * FROM requests WHERE id = ?', (m.group(1),)).fetchone()
+            if r and r['student_id'] == user['id'] and r['type'] in documents.DOC_TYPES and (
+                    r['status'] == 'prete' or (r['status'] == 'a_signer' and TYPES[r['type']].get('cosign'))):
+                with tx() as c:
+                    log_action(c, user, 'telechargement', TYPES[r['type']]['label'], r['id'])
+            self.send_response(204)
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            return
+
         m = re.fullmatch(r'demandes/([A-Z0-9\-]{1,30})/carte-provisoire', route)
         if method == 'GET' and m:
             return self.temp_card(user, m.group(1))

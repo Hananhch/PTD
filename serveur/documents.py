@@ -199,6 +199,12 @@ PDF_SCRIPT = '''
       document.documentElement.classList.remove('exporting'); btn.disabled = false; btn.textContent = label;
     });
   }
+  // Traçabilité : un clic sur « Télécharger le PDF » est signalé au portail (image d'un pixel,
+  // seule requête permise par la politique de sécurité du document).
+  btn.addEventListener('click', function () {
+    if (/\/api\/demandes\/[^/]+\/document$/.test(location.pathname))
+      new Image().src = location.pathname.replace(/\/document$/, '/telechargement') + '?t=' + Date.now();
+  });
   btn.addEventListener('click', download);
   if (/[?&]telecharger=1/.test(location.search)) window.addEventListener('load', download);
 })();

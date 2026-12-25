@@ -117,8 +117,8 @@
   if (P.AGENT.serviceId && P.SERVICES[P.AGENT.serviceId]) $('#svc').value = P.AGENT.serviceId;
   $('#typ').innerHTML = '<option value="">Tous les documents</option>' + P.TYPES.map(t => '<option value="' + t.id + '">' + t.label + '</option>').join('');
 
-  function base() {
-    const q = $('#q').value.trim().toLowerCase(), svc = $('#svc').value, typ = $('#typ').value;
+  function base(allServices) {
+    const q = $('#q').value.trim().toLowerCase(), svc = allServices ? '' : $('#svc').value, typ = $('#typ').value;
     return P.state.requests.filter(r => (!svc || r.service === svc) && (!typ || r.type === typ) && (!q || (r.id + ' ' + r.student.name + ' ' + r.student.id).toLowerCase().includes(q)));
   }
 
@@ -128,9 +128,11 @@
     const open = all.filter(r => P.OPEN.includes(r.status));
     const k = [['soumise', 'À prendre en charge', open.filter(r => r.status === 'soumise').length], ['en_cours', 'En cours', open.filter(r => r.status === 'en_cours').length], ['info_requise', 'En attente étudiant·e', open.filter(r => r.status === 'info_requise').length], ['late', 'En retard sur le délai cible', open.filter(P.isLate).length]];
     $('#kpis').innerHTML = k.map(([id, l, n]) => '<button class="kpi' + (id === 'late' && n ? ' danger' : '') + '" data-tab="' + id + '" data-od-id="kpi-' + id + '"><span>' + l + '</span><b class="num">' + n + '</b></button>').join('');
-    const ev = activity(all), recent = ev.filter(e => e.at > Date.now() - ACT_DAYS * P.DAY);
-    $('#tabs').innerHTML = TABS.map(([id, l, fn]) => '<button class="tab" role="tab" data-tab="' + id + '" aria-selected="' + (id === tab) + '">' + l + ' <span class="count">' + all.filter(fn).length + '</span></button>').join('') +
-      '<button class="tab" role="tab" data-tab="activite" aria-selected="' + (tab === 'activite') + '" data-od-id="tab-activity">Activité des étudiants <span class="count">' + recent.length + '</span></button>';
+    const ev = activity(base(true)), recent = ev.filter(e => e.at > Date.now() - ACT_DAYS * P.DAY);
+    const tabBtn = ([id, l, fn]) => '<button class="tab" role="tab" data-tab="' + id + '" aria-selected="' + (id === tab) + '">' + l + ' <span class="count">' + all.filter(fn).length + '</span></button>';
+    $('#tabs').innerHTML = tabBtn(TABS[0]) +
+      '<button class="tab" role="tab" data-tab="activite" aria-selected="' + (tab === 'activite') + '" data-od-id="tab-activity">Activité des étudiants <span class="count">' + recent.length + '</span></button>' +
+      TABS.slice(1).map(tabBtn).join('');
     $('#thead').innerHTML = tab === 'activite' ? HEAD_ACT : HEAD_REQ;
     if (tab === 'activite') {
       $('#rows').innerHTML = recent.length ? recent.map(e => { const r = e.r; return '<tr data-id="' + r.id + '" aria-selected="' + (r.id === selected) + '" tabindex="0">' +
@@ -139,6 +141,7 @@
         '<td>' + P.typeById(r.type).label + '</td><td class="col-service">' + P.SERVICES[r.service] + '</td><td class="mono">' + r.id + '</td>' +
         '<td>' + P.badge(r.status, r) + '</td><td class="col-agent">' + (r.agent ? P.esc(r.agent) : '<span class="meta">—</span>') + '</td></tr>'; }).join('')
         : '<tr><td colspan="8" class="empty">Aucune activité des étudiants ces ' + ACT_DAYS + ' derniers jours pour ces filtres.</td></tr>';
+      if (recent.length) $('#rows').insertAdjacentHTML('afterbegin', '<tr><td colspan="8" class="meta" style="padding:10px 16px">Tous services confondus · ' + ACT_DAYS + ' derniers jours</td></tr>');
       renderPanel();
       return;
     }

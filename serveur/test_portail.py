@@ -319,6 +319,11 @@ def main():
     check(len(agent.req('GET', f'/api/etudiants/{no}/journal')[1]['actions']) == n, 'journal : simple consultation non notée, téléchargement répété noté une fois')
     check(next(x for x in agent.state()['requests'] if x['id'] == rid4)['downloads'], 'file de traitement : téléchargement visible par l’agent')
     check('downloads' not in next(x for x in ines.state()['requests'] if x['id'] == rid4), 'téléchargements non exposés dans l’espace étudiant')
+    st, _, _ = ines.req('GET', f'/api/demandes/{rid4}/telechargement', raw=True)
+    check(st == 204, 'bouton « Télécharger le PDF » de la page : signal accepté')
+    check(yanis.req('GET', f'/api/demandes/{rid4}/telechargement', raw=True)[0] == 204 and
+          len(agent.req('GET', f'/api/etudiants/{no}/journal')[1]['actions']) == n, 'signal d’un autre étudiant ignoré')
+    check('/telechargement' in html, 'page du document : clic sur le bouton PDF signalé au portail')
     check(ines.req('GET', f'/api/etudiants/{no}/journal')[0] == 403, 'journal réservé au back-office')
     check(agent.req('GET', '/api/etudiants/INCONNU0/journal')[0] == 404, 'journal : étudiant inconnu')
     check(all(x['validity'] is None for x in agent.state()['requests'] if x['status'] in ('soumise', 'en_cours', 'info_requise') and x['type'] != 'carte'), 'pas de statut de validité avant la délivrance')
