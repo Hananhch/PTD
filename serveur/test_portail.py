@@ -534,7 +534,8 @@ def main():
         check(agent.req('POST', f'/api/demandes/{r9}/mail_encadrant', {})[0] == 200 and sink.wait(2), 'back-office : renvoi de l’e-mail')
         check(ines.req('POST', f'/api/demandes/{r9}/mail_encadrant', {})[0] == 403, 'renvoi réservé au back-office')
         st, body = ines.req('POST', '/api/demandes', {'type': 'convention', 'data': {**conv, 'organisme': 'LafargeHolcim', 'encadrant_email': ''}, 'signature': sig_img}, files={})
-        check(st == 200 and not sink.wait(3, 1.5), 'sans e-mail d’encadrant : rien n’est envoyé')
+        check(st == 400 and 'E-mail de l’encadrant' in body['error'] and not sink.wait(3, 1.5), 'convention : e-mail de l’encadrant obligatoire')
+        check(ines.req('POST', '/api/demandes', {'type': 'convention', 'data': {**conv, 'encadrant_email': 'pas-un-email'}, 'signature': sig_img}, files={})[0] == 400, 'convention : e-mail de l’encadrant vérifié')
         # « Rappeler mon encadrant » : demandé par l'étudiante, envoyé par le portail (son adresse n'apparaît pas).
         check(ines.req('POST', f'/api/demandes/{r9}/rappel_encadrant', {})[0] == 409 and not sink.wait(3, .5), 'rappel : pas avant 24 h après le dernier e-mail')
         check(ines.req('POST', f'/api/demandes/{r0}/rappel_encadrant', {})[0] == 200 and sink.wait(3), 'rappel : envoyé par le portail à la demande de l’étudiante')

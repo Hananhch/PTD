@@ -102,7 +102,7 @@ TYPES = {
         F('tuteur', 'Tuteur en entreprise', 'text', required=True),
         F('tuteur_email', 'E-mail du tuteur', 'email', required=True),
         F('encadrant', 'Encadrant pédagogique (ENSA)', 'text', required=True),
-        F('encadrant_email', 'E-mail de l’encadrant pédagogique', 'email', required=False),
+        F('encadrant_email', 'E-mail de l’encadrant pédagogique', 'email', required=True),  # le portail y envoie le lien de signature
         F('theme', 'Thème du stage', 'text', required=False),
         F('debut', 'Date de début', 'date', required=True),
         F('fin', 'Date de fin', 'date', required=True),
@@ -465,6 +465,9 @@ DEMO_STUDENT = dict(email='salma.benali@usms.ac.ma', name='Salma Benali', studen
                     etat_civil=dict(civilite='Mademoiselle', prenom='Salma', nom='Benali', cin='BE912345', naissance='2003-04-12', lieu='Khouribga'))
 DEMO_STUDENT_2 = dict(email='youssef.alaoui@usms.ac.ma', name='Youssef Alaoui', student_no='R142067315', programme='Informatique et Ingénierie des Données — 2e année',
                       etat_civil=dict(civilite='Monsieur', prenom='Youssef', nom='Alaoui', cin='Q345678', naissance='2004-09-30', lieu='Beni Mellal'))
+# Encadrants des données d'exemple : domaine réservé « .example », aucun e-mail ne peut atteindre une vraie personne.
+DEMO_ENCADRANTS = [('Pr. Hamza Khalfi', 'h.khalfi@ensak.example'), ('Pr. Nadia Benmoussa', 'n.benmoussa@ensak.example'),
+                   ('Pr. Rachid Ait Ali', 'r.aitali@ensak.example')]
 DEMO_AGENTS = [
     dict(email='samira.haddad@usms.ma', name='Samira Haddad', service='centrale'),
     dict(email='karim.bennani@usms.ma', name='Karim Bennani', service='composante'),
@@ -596,7 +599,7 @@ def seed_requests(c):
         if tid == 'reussite':
             d['parcours'] = r.choice(FILIERES)
         if tid == 'convention':
-            d['encadrant'] = r.choice(['Pr. Hamza Khalfi', 'Pr. Nadia Benmoussa', 'Pr. Rachid Ait Ali'])
+            d['encadrant'], d['encadrant_email'] = r.choice(DEMO_ENCADRANTS)
         if tid in ('convention', 'recommandation'):
             org, ville = r.choice([('OCP Group', 'Khouribga'), ('Capgemini Maroc', 'Casablanca'), ('CGI Maroc', 'Rabat'), ('Maroc Telecom', 'Rabat'),
                                    ('ONEE', 'Casablanca'), ('Inwi', 'Casablanca'), ('Lydec', 'Casablanca')])
@@ -765,7 +768,7 @@ def seed_requests(c):
                          {'semestres': ['S7'], 'annee': ANNEES[1], 'langue': 'Anglais', 'destinataire': 'Université Laval (Québec)'})
     # Convention : pré-signée par la direction, en attente de l'encadrant.
     dc = now - 2 * DAY - 3 * 3_600_000
-    d = presigned_convention(me, {**defaults_for('convention'), 'organisme': 'OCP Group — site de Khouribga', 'adresse_org': 'Avenue Hassan II - Khouribga Maroc', 'tel_org': '0523 491 515', 'tuteur': 'Mme Chraibi', 'tuteur_email': 'l.chraibi@ocpgroup.ma', 'encadrant': 'Pr. Hamza Khalfi', 'theme': 'Tableau de bord de suivi de la production', 'debut': '2027-01-11', 'fin': '2027-04-30'}, dc)
+    d = presigned_convention(me, {**defaults_for('convention'), 'organisme': 'OCP Group — site de Khouribga', 'adresse_org': 'Avenue Hassan II - Khouribga Maroc', 'tel_org': '0523 491 515', 'tuteur': 'Mme Chraibi', 'tuteur_email': 'l.chraibi@ocpgroup.ma', 'encadrant': 'Pr. Hamza Khalfi', 'encadrant_email': DEMO_ENCADRANTS[0][1], 'theme': 'Tableau de bord de suivi de la production', 'debut': '2027-01-11', 'fin': '2027-04-30'}, dc)
     notif(a, ac + 1000, 'prete', 'Document prêt', 'Attestation de scolarité : document signé disponible en téléchargement.', True)
     notif(b, bc + 1000, 'prete', 'Document prêt', 'Relevé de notes : document signé disponible en téléchargement.', True)
     notif(cc_, ccc + 60000, 'soumise', 'Demande reçue', 'Relevé de notes (anglais) : transmis au Service des examens.', True)

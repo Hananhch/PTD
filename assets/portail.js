@@ -72,7 +72,7 @@
         { id: 'tuteur', label: 'Tuteur en entreprise', type: 'text', required: true },
         { id: 'tuteur_email', label: 'E-mail du tuteur', type: 'email', required: true },
         { id: 'encadrant', label: 'Encadrant pédagogique (ENSA)', type: 'text', required: true, help: 'Professeur qui signera la convention en ligne. Ex. : Pr. Hamza Khalfi' },
-        { id: 'encadrant_email', label: 'E-mail de l’encadrant pédagogique', type: 'email', required: false, help: 'Facultatif : pour lui envoyer le lien de signature en un clic.' },
+        { id: 'encadrant_email', label: 'E-mail de l’encadrant pédagogique', type: 'email', required: true, help: 'Le portail y envoie le lien pour signer la convention en ligne.' },
         { id: 'theme', label: 'Thème du stage', type: 'text', required: false },
         { id: 'debut', label: 'Date de début', type: 'date', required: true },
         { id: 'fin', label: 'Date de fin', type: 'date', required: true },
