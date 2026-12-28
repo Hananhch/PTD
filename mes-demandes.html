@@ -108,29 +108,17 @@
         '<div class="row-between wrap" style="margin-top:var(--space-3)"><input type="file" id="ans-file" class="body-sm" aria-label="Joindre un fichier"><button class="btn btn-primary" data-od-id="btn-send-complement">Envoyer le complément</button></div></form>';
     } else if (r.status === 'a_signer' && r.cosign) {
       const enc = r.cosign.name || 'votre encadrant pédagogique';
-      // L'étudiant envoie le PDF pré-signé en pièce jointe (un lien mailto ne peut pas joindre de fichier).
-      // Le lien de signature en ligne ne lui est jamais montré : il pourrait signer à la place de son encadrant.
-      // C'est le service des stages qui l'envoie directement à l'adresse de l'encadrant.
-      const mail = r.cosign.email ? 'mailto:' + encodeURIComponent(r.cosign.email) + '?subject=' + encodeURIComponent('Convention de stage à signer — ' + r.id) +
-        '&body=' + encodeURIComponent('Bonjour,\n\nVous trouverez ci-joint ma convention de stage (' + (r.data.organisme || '') + '), pré-signée par la direction de l’ENSA Khouribga. Il ne manque que votre signature d’encadrant pédagogique.\n\nMerci,\n' + P.ME.name) : '';
-      // La convention envoyée doit porter la signature de l'étudiant : il signe d'abord, puis télécharge et envoie.
+      // Pas de téléchargement avant la signature de l'encadrant : la convention n'est délivrée que complète.
+      // Le lien de signature en ligne n'est jamais montré à l'étudiant : c'est le portail qui l'envoie à l'encadrant.
       const signed = !!r.studentSign, sent = r.cosign.mail;
-      // Envoi automatique : l'étudiant voit seulement que l'e-mail est parti, jamais le lien.
-      const mailLine = !sent ? '' : sent.ok === true ? '<div class="body-sm" style="color:var(--success-ink)" data-od-id="cosign-mail-sent">✓ Lien de signature envoyé par e-mail à ' + P.esc(enc) + ' le ' + P.fmtDate(sent.at) + '. Il ou elle pourra signer en ligne ; vous serez notifié·e dès la signature.</div>'
+      const mailLine = !sent ? '' : sent.ok === true ? '<div class="body-sm" style="color:var(--success-ink)" data-od-id="cosign-mail-sent">✓ Lien de signature envoyé par e-mail à ' + P.esc(enc) + ' le ' + P.fmtDate(sent.at) + '.</div>'
         : sent.ok === null ? '<div class="body-sm body-muted">Envoi de l’e-mail à ' + P.esc(enc) + ' en cours… Rechargez la page dans un instant.</div>'
-        : '<div class="body-sm body-muted">L’e-mail automatique à ' + P.esc(enc) + ' n’a pas pu partir : envoyez-lui la convention vous-même, ou contactez le ' + P.esc(P.SERVICES[r.service]) + '.</div>';
-      action = '<div class="action ask" data-od-id="cosign-card"><b>Convention pré-signée par la direction</b><div class="body-sm body-muted">' +
-        (signed && sent && sent.ok === true ? 'Vous avez signé. Il ne manque que la signature de ' + P.esc(enc) + ', qui a reçu le lien pour signer en ligne.'
-          : signed ? 'Vous avez signé. Il ne manque que la signature de ' + P.esc(enc) + ' : téléchargez la convention en PDF et envoyez-la-lui en pièce jointe.'
-                : P.state.mailAuto && r.cosign.email ? 'Signez la convention : le lien de signature sera aussitôt envoyé par e-mail à ' + P.esc(enc) + '.'
-          : 'Étape 1 : signez la convention. Étape 2 : téléchargez-la en PDF et envoyez-la à ' + P.esc(enc) + '.') + '</div>' +
-        (signed ? '' : studentSignHTML(r)) +
-        (signed ? '<div class="row wrap" style="gap:8px"><a class="btn btn-primary btn-sm" href="' + P.documentURL(r) + '&telecharger=1" target="_blank" rel="noopener" data-od-id="btn-download-presigned">' + P.ICON.download + 'Télécharger la convention (PDF)</a>' +
-          (mail ? '<a class="btn btn-secondary btn-sm" href="' + mail + '" data-od-id="btn-mail-encadrant">Écrire à mon encadrant</a>' : '') +
-          '<a class="btn btn-ghost btn-sm" href="' + P.documentURL(r) + '" target="_blank" rel="noopener" data-od-id="btn-view-presigned">Voir la convention</a></div>' +
-          (mail ? '<div class="body-sm body-muted">« Écrire à mon encadrant » ouvre un e-mail prêt à envoyer : pensez à y joindre le PDF téléchargé.</div>' : '') +
-          mailLine + (sent && sent.ok === true ? '' : r.cosign.email && !P.state.mailAuto ? '<div class="body-sm body-muted">Le ' + P.esc(P.SERVICES[r.service]) + ' peut aussi envoyer à ' + P.esc(enc) + ' un lien personnel pour signer en ligne ; la convention complète vous est alors délivrée aussitôt.</div>' : '') + studentSignHTML(r)
-        : '<div class="row wrap" style="gap:8px"><a class="btn btn-ghost btn-sm" href="' + P.documentURL(r) + '" target="_blank" rel="noopener" data-od-id="btn-view-presigned">Voir la convention</a></div>') +
+        : '<div class="body-sm body-muted">L’e-mail automatique à ' + P.esc(enc) + ' n’a pas pu partir : le ' + P.esc(P.SERVICES[r.service]) + ' va lui renvoyer le lien de signature.</div>';
+      action = '<div class="action ask" data-od-id="cosign-card"><b>Convention en attente de signature</b><div class="body-sm body-muted">' +
+        (signed ? 'Vous avez signé. Il ne manque que la signature de ' + P.esc(enc) + '. La convention sera disponible en téléchargement dès qu’il ou elle l’aura signée en ligne ; vous serez notifié·e.'
+                : 'Signez la convention : le lien de signature sera ensuite envoyé à ' + P.esc(enc) + '. Vous pourrez télécharger la convention une fois signée par ' + P.esc(enc) + '.') + '</div>' +
+        studentSignHTML(r) + mailLine + remindHTML(r, enc) +
+        (signed && !sent ? '<div class="body-sm body-muted">Le ' + P.esc(P.SERVICES[r.service]) + ' envoie à ' + P.esc(enc) + ' un lien personnel pour signer en ligne.</div>' : '') +
         '</div>';
     } else if (r.status === 'a_signer') {
       action = '<div class="action" data-od-id="signing-card"><b>En attente de signature</b><div class="body-sm body-muted">Votre document est établi. Il sera disponible dès que la direction y aura apposé sa signature électronique ; vous serez notifié·e.</div></div>';
@@ -168,6 +156,17 @@
   }
 
   // Signature de l'étudiant sur les documents qui la requièrent (convention de stage).
+  // « Rappeler mon encadrant » : le portail renvoie l'e-mail depuis son adresse (pas celle de l'étudiant), une fois par jour au plus.
+  function remindHTML(r, enc) {
+    const sent = r.cosign.mail;
+    if (!r.studentSign || !P.state.mailAuto || !r.cosign.email || !sent || sent.ok === null) return '';
+    const next = sent.at + P.DAY;
+    return '<div class="sub-action" data-od-id="remind-encadrant"><span class="body-sm"><b>Votre encadrant tarde à signer ?</b><br><span class="body-muted">' +
+      (Date.now() < next ? 'Vous pourrez lui envoyer un rappel à partir du ' + P.fmtTime(next) + '.'
+        : 'Le portail lui envoie un rappel par e-mail, depuis l’adresse de l’école et non depuis la vôtre.') + '</span></span>' +
+      (Date.now() < next ? '' : '<button class="btn btn-secondary btn-sm" data-remind-enc="' + P.esc(r.id) + '" data-od-id="btn-remind-encadrant">Rappeler mon encadrant</button>') + '</div>';
+  }
+
   function studentSignHTML(r) {
     if (!('studentSign' in r)) return '';
     const mine = P.state.me && P.state.me.signature;
@@ -180,6 +179,8 @@
   document.addEventListener('click', e => {
     const cp = e.target.closest('[data-copy]');
     if (cp) { const inp = document.getElementById(cp.dataset.copy); inp.select(); (navigator.clipboard ? navigator.clipboard.writeText(inp.value) : Promise.reject()).then(() => P.toast('Lien copié.'), () => { document.execCommand('copy'); P.toast('Lien copié.'); }); return; }
+    const re_ = e.target.closest('[data-remind-enc]');
+    if (re_) { try { P.remindEncadrant(re_.dataset.remindEnc); } catch (err) { return; } P.toast('<b>Rappel envoyé.</b> Le portail a relancé votre encadrant par e-mail.'); render(); return; }
     const sg = e.target.closest('[data-sign]');
     if (sg) { try { P.signRequest(sg.dataset.sign); } catch (err) { return; } P.toast('<b>Convention signée.</b> Votre signature figure désormais sur le document.'); render(); return; }
     const o = e.target.closest('[data-open]'); if (o) { selected = o.dataset.open; mobileDetail = true; if (P.get(selected).status === 'info_requise' && filter !== 'all' && filter !== 'action') filter = 'all'; history.replaceState(null, '', '?id=' + selected); render(); return; }

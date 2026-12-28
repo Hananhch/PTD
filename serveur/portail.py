@@ -770,7 +770,7 @@ def seed_requests(c):
     notif(b, bc + 1000, 'prete', 'Document prêt', 'Relevé de notes : document signé disponible en téléchargement.', True)
     notif(cc_, ccc + 60000, 'soumise', 'Demande reçue', 'Relevé de notes (anglais) : transmis au Service des examens.', True)
     notif(cc_, chh[-1][2], 'info_requise', 'Information complémentaire requise', 'Relevé de notes : ' + chh[-1][4], False)
-    notif(d, dc + 1000, 'a_signer', 'Convention pré-signée', 'Convention de stage : pré-signée par la direction. Signez-la, puis envoyez-la à votre encadrant pédagogique depuis « Mes demandes ».', False)
+    notif(d, dc + 1000, 'a_signer', 'Convention pré-signée', 'Convention de stage : pré-signée par la direction, en attente de la signature de votre encadrant pédagogique. Vous pourrez la télécharger dès sa signature.', False)
     meta_set(c, 'seq', seq)
 
 
@@ -950,7 +950,30 @@ def last_cosign_mail(rid, viewer_role):
     return out
 
 
-def send_cosign_mail(rid, base_url, wait=False):
+REMIND_ENCADRANT_MS = DAY  # un rappel par jour au plus, compté depuis le dernier e-mail envoyé
+
+
+def remind_encadrant(user, rid, base_url):
+    """L'étudiant demande au portail de relancer son encadrant. L'e-mail part de l'adresse du portail, jamais de celle de l'étudiant."""
+    r = load_request(db(), rid)
+    if r['student_id'] != user['id']:
+        raise ApiError(404, 'Demande introuvable.')
+    if not TYPES[r['type']].get('cosign') or r['status'] != 'a_signer' or 'encadrant' in cosign_of(r):
+        raise ApiError(409, 'Cette convention n’attend plus la signature de l’encadrant.')
+    if 'etudiant' not in cosign_of(r):
+        raise ApiError(409, 'Signez d’abord la convention.')
+    if not mail_config():
+        raise ApiError(409, 'L’envoi automatique d’e-mails n’est pas configuré : contactez le service des stages.')
+    if not EMAIL_RE.match((json.loads(r['data']).get('encadrant_email') or '').strip()):
+        raise ApiError(409, 'Aucune adresse e-mail d’encadrant n’est indiquée : contactez le service des stages.')
+    last = db().execute('SELECT MAX(at) AS at FROM envois WHERE request_id = ?', (rid,)).fetchone()['at']
+    if last and now_ms() - last < REMIND_ENCADRANT_MS:
+        raise ApiError(409, 'Votre encadrant a reçu un e-mail il y a moins de 24 heures. Vous pourrez le relancer le '
+                       + datetime.fromtimestamp((last + REMIND_ENCADRANT_MS) / 1000).strftime('%d/%m/%Y à %H:%M') + '.')
+    send_cosign_mail(rid, base_url, rappel=True)
+
+
+def send_cosign_mail(rid, base_url, wait=False, rappel=False):
     """Envoie à l'encadrant (et à lui seul) le lien personnel de signature. Renvoie False si l'envoi est impossible."""
     cfg = mail_config()
     r = db().execute('SELECT r.*, s.name AS s_name FROM requests r JOIN users s ON s.id = r.student_id WHERE r.id = ?', (rid,)).fetchone()
@@ -964,8 +987,9 @@ def send_cosign_mail(rid, base_url, wait=False):
         return False
     link = base_url.rstrip('/') + '/signer.html?ref=' + quote(r['id']) + '&t=' + cosign_token(r['id'])
     enc = (data.get('encadrant') or '').strip()
-    subject = f'Convention de stage à signer — {r["s_name"]} ({r["id"]})'
+    subject = ('Rappel : ' if rappel else '') + f'Convention de stage à signer — {r["s_name"]} ({r["id"]})'
     text = (f'Bonjour{" " + enc if enc else ""},\n\n'
+            + (f'Ceci est un rappel envoyé à la demande de {r["s_name"]} : sa convention attend votre signature.\n\n' if rappel else '') +
             f'La convention de stage de {r["s_name"]}{" (" + data["organisme"] + ")" if data.get("organisme") else ""} '
             'est pré-signée par la direction et signée par l’étudiant·e. Il ne manque que votre signature '
             'd’encadrant pédagogique.\n\n'
@@ -989,7 +1013,8 @@ def send_cosign_mail(rid, base_url, wait=False):
             c.execute('UPDATE envois SET ok = ?, error = ? WHERE id = ?', (ok, err, mid))
             if ok:
                 add_history(c, rid, None, now_ms(), 'Envoi automatique', None,
-                            'Lien de signature envoyé par e-mail à l’encadrant pédagogique.', auto=True)
+                            'Rappel envoyé par e-mail à l’encadrant pédagogique, à la demande de l’étudiant·e.' if rappel
+                            else 'Lien de signature envoyé par e-mail à l’encadrant pédagogique.', auto=True)
     th = threading.Thread(target=work, daemon=True)
     th.start()
     if wait:
@@ -1194,7 +1219,7 @@ def create_request(user, payload, uploads):
                 add_party_signature(c, row(), 'etudiant', user['name'], student_img)
                 add_history(c, rid, None, at, user['name'], user['id'], f'Signée électroniquement par l’étudiant·e ({student_src}).', auto=True)
             notify(c, rid, user['id'], 'a_signer', 'Convention pré-signée',
-                   'Convention de stage : pré-signée par la direction. Téléchargez-la depuis « Mes demandes » et envoyez-la à votre encadrant pédagogique.', at)
+                   'Convention de stage : pré-signée par la direction. Le lien de signature est envoyé à votre encadrant pédagogique ; vous pourrez la télécharger dès qu’il ou elle l’aura signée.', at)
         else:
             add_history(c, rid, None, now + 1000, 'Flux automatique', None, f'Acheminée vers {SERVICES[t["service"]]} · délai cible {sla} j ouvrés', auto=True)
             extra = ' Votre carte étudiante provisoire est disponible dans « Mes demandes ».' if type_id == 'carte' else ''
@@ -1841,8 +1866,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         m = re.fullmatch(r'demandes/([A-Z0-9\-]{1,30})/telechargement', route)
         if method == 'GET' and m:
             r = db().execute('SELECT * FROM requests WHERE id = ?', (m.group(1),)).fetchone()
-            if r and r['student_id'] == user['id'] and r['type'] in documents.DOC_TYPES and (
-                    r['status'] == 'prete' or (r['status'] == 'a_signer' and TYPES[r['type']].get('cosign'))):
+            if r and r['student_id'] == user['id'] and r['type'] in documents.DOC_TYPES and r['status'] == 'prete':
                 with tx() as c:
                     log_action(c, user, 'telechargement', TYPES[r['type']]['label'], r['id'])
             self.send_response(204)
@@ -1870,6 +1894,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 student_sign(user, rid)
                 # Convention signée par l'étudiant : le lien de signature part aussitôt chez l'encadrant.
                 send_cosign_mail(rid, self.base_url())
+            elif action == 'rappel_encadrant' and user['role'] == 'etudiant':
+                remind_encadrant(user, rid, self.base_url())
             elif action == 'mail_encadrant' and user['role'] == 'agent':
                 if not mail_config():
                     raise ApiError(409, 'L’envoi automatique d’e-mails n’est pas configuré sur ce serveur.')
@@ -1907,8 +1933,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         data = json.loads(r['data'])
         if r['type'] not in documents.DOC_TYPES:
             raise ApiError(404, 'Aucun document généré pour ce type de demande.')
-        presigned = r['status'] == 'a_signer' and TYPES[r['type']].get('cosign')  # convention pré-signée : consultable
-        if user['role'] != 'agent' and not presigned and (r['status'] != 'prete' or not documents.has_document(r['type'], data)):
+        # L'étudiant n'obtient la convention qu'une fois signée par l'encadrant (status « prete ») :
+        # une version pré-signée téléchargée pourrait être complétée à la main, sans l'encadrant.
+        if user['role'] != 'agent' and r['status'] == 'a_signer' and TYPES[r['type']].get('cosign'):
+            raise ApiError(403, 'La convention sera disponible dès que votre encadrant pédagogique l’aura signée.')
+        if user['role'] != 'agent' and (r['status'] != 'prete' or not documents.has_document(r['type'], data)):
             raise ApiError(403, 'Le document n’est pas encore disponible.')
         if parse_qs(urlparse(self.path).query).get('telecharger') == ['1']:
             with tx() as c:

@@ -344,7 +344,9 @@ def main():
     check(r4['studentSign'] and 'lors de la saisie' in r4['history'][-1]['note'], 'convention : signée par l’étudiante dans le formulaire')
     token = re.search(r't=([0-9a-f]{32})', a4['cosign']['url']).group(1)
     check(any(n['reqId'] == rid4 and n['kind'] == 'a_signer' for n in body['state']['notifications']), 'étudiante notifiée : convention pré-signée')
-    st, html, _ = ines.req('GET', f'/api/demandes/{rid4}/document', raw=True)
+    check(ines.req('GET', f'/api/demandes/{rid4}/document', raw=True)[0] == 403, 'étudiante : convention non téléchargeable avant la signature de l’encadrant')
+    check(ines.req('GET', f'/api/demandes/{rid4}/document?telecharger=1', raw=True)[0] == 403, 'étudiante : pas de PDF de la convention pré-signée')
+    st, html, _ = agent.req('GET', f'/api/demandes/{rid4}/document', raw=True)
     html = html.decode()
     check(st == 200 and 'CONVENTION DE STAGE' in html and 'Article 11' in html and '<b>2 mois</b>' in html and 'Pr. Hamza Khalfi' in html, 'convention : articles, durée et encadrant')
     check(' pending' in html and 'class="esig"' in html and 'class="qrv' not in html, 'convention en attente : signature de la direction visible, sans QR')
@@ -375,7 +377,7 @@ def main():
     check(ines.req('POST', f'/api/demandes/{rid}/signer', {})[0] == 409, 'étudiante : signature réservée aux documents qui la requièrent')
     st, body = ines.req('POST', '/api/demandes', {'type': 'convention', 'data': {**conv, 'organisme': 'CGI Maroc'}}, files={})
     r8 = next(x for x in body['state']['requests'] if x['id'] == body['result']['id'])
-    html = ines.req('GET', f'/api/demandes/{r8["id"]}/document', raw=True)[1].decode()
+    html = agent.req('GET', f'/api/demandes/{r8["id"]}/document', raw=True)[1].decode()
     check(r8['status'] == 'a_signer' and r8['studentSign'] and html.count('class="psig"') == 1, 'convention sans signature dessinée : signature du profil apposée')
     st, _ = pub.req('POST', '/api/cosignature', {'ref': rid4, 't': token, 'img': sig_img, 'accord': True}, headers={'X-Espace': 'public'})
     r4 = next(x for x in ines.state()['requests'] if x['id'] == rid4)
@@ -533,6 +535,17 @@ def main():
         check(ines.req('POST', f'/api/demandes/{r9}/mail_encadrant', {})[0] == 403, 'renvoi réservé au back-office')
         st, body = ines.req('POST', '/api/demandes', {'type': 'convention', 'data': {**conv, 'organisme': 'LafargeHolcim', 'encadrant_email': ''}, 'signature': sig_img}, files={})
         check(st == 200 and not sink.wait(3, 1.5), 'sans e-mail d’encadrant : rien n’est envoyé')
+        # « Rappeler mon encadrant » : demandé par l'étudiante, envoyé par le portail (son adresse n'apparaît pas).
+        check(ines.req('POST', f'/api/demandes/{r9}/rappel_encadrant', {})[0] == 409 and not sink.wait(3, .5), 'rappel : pas avant 24 h après le dernier e-mail')
+        check(ines.req('POST', f'/api/demandes/{r0}/rappel_encadrant', {})[0] == 200 and sink.wait(3), 'rappel : envoyé par le portail à la demande de l’étudiante')
+        m = sink.messages[2]
+        check(m['subject'].startswith('Rappel') and 'h.khalfi@usms.ma' in ' '.join(m['to']) and 'portail.test@example.org' in m['from'], 'rappel : objet « Rappel », destinataire l’encadrant, expéditeur le portail')
+        check(portail.cosign_token(r0) in m['data'] and 'salma' not in m['from'].lower(), 'rappel : lien de signature, jamais l’adresse de l’étudiante')
+        with portail.tx() as t_:
+            t_.execute('UPDATE envois SET at = at - ? WHERE request_id = ?', (portail.DAY + 1000, r9))
+        check(ines.req('POST', f'/api/demandes/{r9}/rappel_encadrant', {})[0] == 200 and sink.wait(4), 'rappel : de nouveau possible 24 h plus tard')
+        check(agent.req('POST', f'/api/demandes/{r9}/rappel_encadrant', {})[0] != 200, 'rappel réservé à l’étudiante')
+        check(any('Rappel envoyé' in (h['note'] or '') for h in next(x for x in ines.state()['requests'] if x['id'] == r0)['history']), 'rappel noté dans l’historique')
     finally:
         for k in ('SMTP_HOST', 'SMTP_PORT', 'MAIL_FROM', 'MAIL_FROM_NAME'):
             os.environ.pop(k, None)

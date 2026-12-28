@@ -473,11 +473,11 @@
         const enc = req.cosign.name || 'votre encadrant pédagogique';
         if (req.studentSign) {
           // Signature du profil apposée d'office : la convention est prête à être envoyée.
-          $('#done-text').textContent = 'La convention porte la signature de la direction et la vôtre. Il ne manque que celle de ' + enc + ' : téléchargez-la en PDF et envoyez-la-lui.';
-          $('#done-extra').innerHTML = '<a class="btn btn-dark" href="' + P.documentURL(req) + '&telecharger=1" target="_blank" rel="noopener" data-od-id="btn-done-convention">' + P.ICON.download + 'Télécharger la convention (PDF)</a><a class="btn btn-secondary" href="' + P.documentURL(req) + '" target="_blank" rel="noopener">Ouvrir la convention</a>';
-          $('#done-track').className = 'btn btn-ghost'; $('#done-track').textContent = 'Voir dans mes demandes';
+          $('#done-text').textContent = 'La convention porte la signature de la direction et la vôtre. Il ne manque que celle de ' + enc + ', qui reçoit un lien pour signer en ligne. Vous pourrez la télécharger dès qu’elle sera signée ; vous serez notifié·e.';
+          $('#done-extra').innerHTML = '';
+          $('#done-track').className = 'btn btn-primary'; $('#done-track').textContent = 'Voir dans mes demandes';
         } else {
-          $('#done-text').textContent = 'La direction a signé votre convention. Elle doit aussi porter votre signature : créez-la dans votre profil, puis signez la convention depuis « Mes demandes » avant de l’envoyer à ' + enc + '.';
+          $('#done-text').textContent = 'La direction a signé votre convention. Elle doit aussi porter votre signature : créez-la dans votre profil, puis signez la convention depuis « Mes demandes ». Le lien de signature sera ensuite envoyé à ' + enc + '.';
           $('#done-extra').innerHTML = '<a class="btn btn-dark" href="profil.html#signature" data-od-id="btn-done-create-signature">Créer ma signature</a>';
           $('#done-track').className = 'btn btn-secondary'; $('#done-track').textContent = 'Signer dans mes demandes';
         }
