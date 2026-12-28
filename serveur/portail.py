@@ -300,6 +300,12 @@ CREATE TABLE IF NOT EXISTS envois (
   error TEXT
 );
 CREATE INDEX IF NOT EXISTS envois_request ON envois(request_id, at);
+-- Code d'accès personnel de chaque encadrant pédagogique (haché), demandé à l'ouverture du lien de signature.
+CREATE TABLE IF NOT EXISTS encadrant_codes (
+  key TEXT PRIMARY KEY,
+  hash TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -557,7 +563,7 @@ def demo_signature_png(seed):
 
 def seed_requests(c):
     """Jeu de données de démonstration (même scénario que l'ancien prototype navigateur)."""
-    c.execute('DELETE FROM notifications'); c.execute('DELETE FROM history'); c.execute('DELETE FROM journal'); c.execute('DELETE FROM envois'); c.execute('DELETE FROM files'); c.execute('DELETE FROM requests')
+    c.execute('DELETE FROM notifications'); c.execute('DELETE FROM history'); c.execute('DELETE FROM journal'); c.execute('DELETE FROM envois'); c.execute('DELETE FROM encadrant_codes'); c.execute('DELETE FROM files'); c.execute('DELETE FROM requests')
     for f in (DATA_DIR / 'fichiers').glob('*'):
         f.unlink(missing_ok=True)
     r = random.Random(20261015)
@@ -964,6 +970,9 @@ def send_cosign_mail(rid, base_url, wait=False):
             'est pré-signée par la direction et signée par l’étudiant·e. Il ne manque que votre signature '
             'd’encadrant pédagogique.\n\n'
             f'Pour la consulter et la signer en ligne, ouvrez ce lien personnel :\n{link}\n\n'
+            'Votre code d’accès d’encadrant vous sera demandé à l’ouverture du lien. '
+            'Lors de votre première signature, utilisez le code initial communiqué par l’école, '
+            'puis remplacez-le par un code personnel.\n\n'
             'Ce lien vous est réservé : merci de ne pas le transférer.\n\n'
             f'Cordialement,\n{SERVICES.get(TYPES[r["type"]]["service"], "Scolarité")}\n')
     with tx() as c:
@@ -1419,6 +1428,70 @@ def cosign_request(rid, token):
     return r
 
 
+# ── Code d'accès de l'encadrant ────────────────────────────────────────────
+# Le lien seul ne suffit plus : l'agent voit le lien, mais seul l'encadrant connaît son code.
+# Code initial commun (communiqué aux encadrants par l'école) : ENCADRANT_CODE_INITIAL, « 0000 » par défaut
+# pour la démonstration. Chaque encadrant le remplace ensuite par un code personnel depuis la page de signature.
+COSIGN_ACCESS_MS = 60 * 60 * 1000
+COSIGN_COOKIE = 'ps_cosign'
+
+
+def initial_encadrant_code():
+    return os.environ.get('ENCADRANT_CODE_INITIAL', '').strip() or '0000'
+
+
+def encadrant_key(r):
+    data = json.loads(r['data'])
+    email_ = (data.get('encadrant_email') or '').strip().lower()
+    return email_ if email_ else 'nom:' + ' '.join((data.get('encadrant') or '').lower().split())
+
+
+def encadrant_code_hash(r):
+    row = db().execute('SELECT hash FROM encadrant_codes WHERE key = ?', (encadrant_key(r),)).fetchone()
+    return row['hash'] if row else None
+
+
+def encadrant_code_ok(r, code):
+    if not isinstance(code, str) or not code or len(code) > 64:
+        return False
+    stored = encadrant_code_hash(r)
+    if stored:
+        return check_password(code, stored)
+    return hmac.compare_digest(code.encode(), initial_encadrant_code().encode())
+
+
+def cosign_access_value(r, exp):
+    # Lié à la convention, à l'échéance et au code en vigueur : changer de code invalide les accès ouverts.
+    msg = '|'.join(['acces', r['id'], str(exp), encadrant_code_hash(r) or 'initial'])
+    return f'{exp}.' + hmac.new(bytes.fromhex(sign_key()), msg.encode(), hashlib.sha256).hexdigest()[:40]
+
+
+def cosign_access_ok(r, value):
+    if not isinstance(value, str) or '.' not in value:
+        return False
+    exp = value.split('.', 1)[0]
+    if not exp.isdigit() or int(exp) < now_ms():
+        return False
+    return hmac.compare_digest(value, cosign_access_value(r, int(exp)))
+
+
+def require_cosign_access(r, value):
+    if not cosign_access_ok(r, value):
+        raise ApiError(401, 'Saisissez votre code d’accès d’encadrant pour ouvrir cette convention.')
+
+
+def change_encadrant_code(r, current, new):
+    if not encadrant_code_ok(r, current):
+        raise ApiError(403, 'Code actuel incorrect.')
+    if not isinstance(new, str) or not (6 <= len(new) <= 64):
+        raise ApiError(400, 'Le nouveau code doit contenir au moins 6 caractères.')
+    if new == initial_encadrant_code():
+        raise ApiError(400, 'Choisissez un code différent du code initial.')
+    with tx() as c:
+        c.execute('INSERT INTO encadrant_codes(key, hash, updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET hash = excluded.hash, updated_at = excluded.updated_at',
+                  (encadrant_key(r), hash_password(new), now_ms()))
+
+
 def cosign_summary(r):
     data = json.loads(r['data'])
     s = db().execute('SELECT name, programme FROM users WHERE id = ?', (r['student_id'],)).fetchone()
@@ -1426,7 +1499,8 @@ def cosign_summary(r):
     return {'ref': r['id'], 'label': TYPES[r['type']]['label'], 'status': r['status'], 'student': s['name'], 'programme': s['programme'] or '',
             'organisme': data.get('organisme', ''), 'theme': data.get('theme', ''), 'debut': data.get('debut', ''), 'fin': data.get('fin', ''),
             'typeStage': data.get('type_stage', ''), 'encadrant': data.get('encadrant', ''),
-            'signedAt': enc['at'] if enc else None, 'signedBy': enc['name'] if enc else None}
+            'signedAt': enc['at'] if enc else None, 'signedBy': enc['name'] if enc else None,
+            'codeInitial': encadrant_code_hash(r) is None}
 
 
 def cosign_submit(rid, payload):
@@ -1570,7 +1644,7 @@ def parse_multipart(content_type, body):
     return fields, files
 
 
-PUBLIC_POST = {'api/cosignature'}
+PUBLIC_POST = {'api/cosignature', 'api/cosignature/acces', 'api/cosignature/code'}
 DOC_CSP = "default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 HOST_RE = re.compile(r'^[A-Za-z0-9.\-]+(:\d{1,5})?$|^\[[0-9a-fA-F:]+\](:\d{1,5})?$')
 
@@ -1701,12 +1775,39 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if route == 'verifier' and method == 'GET':
             return self.json(200, verify_public(q.get('ref'), q.get('c')))
         if route == 'cosignature' and method == 'GET':
-            return self.json(200, cosign_summary(cosign_request(q.get('ref', ''), q.get('t'))))
+            r = cosign_request(q.get('ref', ''), q.get('t'))
+            if not cosign_access_ok(r, self.cookies().get(COSIGN_COOKIE)):
+                data = json.loads(r['data'])
+                return self.json(401, {'error': 'Code d’accès requis.', 'codeRequis': True, 'ref': r['id'],
+                                       'label': TYPES[r['type']]['label'], 'encadrant': data.get('encadrant') or ''})
+            return self.json(200, cosign_summary(r))
         if route == 'cosignature/document' and method == 'GET':
             r = cosign_request(q.get('ref', ''), q.get('t'))
+            require_cosign_access(r, self.cookies().get(COSIGN_COOKIE))
             return self.render_document(r, preview=r['status'] != 'prete')
+        if route == 'cosignature/acces' and method == 'POST':
+            payload, _ = self.read_body()
+            r = cosign_request(payload.get('ref', ''), payload.get('t'))
+            return self.cosign_open(r, payload.get('code'))
+        if route == 'cosignature/code' and method == 'POST':
+            payload, _ = self.read_body()
+            r = cosign_request(payload.get('ref', ''), payload.get('t'))
+            require_cosign_access(r, self.cookies().get(COSIGN_COOKIE))
+            keys = self.cosign_throttle_keys(r)
+            if any(throttled(k) for k in keys):
+                raise ApiError(429, 'Trop de tentatives. Réessayez dans quelques minutes.')
+            try:
+                change_encadrant_code(r, payload.get('actuel'), payload.get('nouveau'))
+            except ApiError as e:
+                if e.status == 403:
+                    for k in keys:
+                        _attempts.setdefault(k, []).append(time.time())
+                raise
+            return self.cosign_open(r, payload.get('nouveau'))
         if route == 'cosignature' and method == 'POST':
             payload, _ = self.read_body()
+            r = cosign_request(payload.get('ref', ''), payload.get('t'))
+            require_cosign_access(r, self.cookies().get(COSIGN_COOKIE))
             cosign_submit(payload.get('ref', ''), payload)
             return self.json(200, {'ok': True})
         if espace not in COOKIE:
@@ -1874,6 +1975,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send(200, path.read_bytes(), f['mime'], headers={
             'Content-Disposition': "attachment; filename*=UTF-8''" + quote(f['name']),
             'Content-Security-Policy': "default-src 'none'; sandbox"})
+
+    def cosign_throttle_keys(self, r):
+        # Par poste et par convention : un code à 4 chiffres ne peut pas être essayé en boucle.
+        return [self.client_address[0] + '|cosign|' + r['id'], 'cosign|' + r['id']]
+
+    def cosign_open(self, r, code):
+        keys = self.cosign_throttle_keys(r)
+        if any(throttled(k) for k in keys):
+            raise ApiError(429, 'Trop de tentatives. Réessayez dans quelques minutes.')
+        if not encadrant_code_ok(r, code):
+            for k in keys:
+                _attempts.setdefault(k, []).append(time.time())
+            raise ApiError(403, 'Code d’accès incorrect.')
+        _attempts.pop(keys[0], None)
+        exp = now_ms() + COSIGN_ACCESS_MS
+        cookie = (f'{COSIGN_COOKIE}={cosign_access_value(r, exp)}; Path=/api/cosignature; HttpOnly; SameSite=Strict; '
+                  f'Max-Age={COSIGN_ACCESS_MS // 1000}') + ('; Secure' if self.server.secure_cookies else '')
+        return self.json(200, {'ok': True}, headers={'Set-Cookie': cookie})
 
     def login(self):
         payload, _ = self.read_body()

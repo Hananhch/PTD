@@ -28,6 +28,12 @@
   .acts { display: flex; gap: var(--space-3); flex-wrap: wrap; margin-top: var(--space-5); }
   .state { padding: var(--space-5); border-radius: var(--radius-md); background: var(--success-tint); color: var(--success-ink); margin-top: var(--space-4); }
   .state.ko { background: var(--danger-tint); color: color-mix(in oklab, var(--danger), black 40%); }
+  .gate { max-width: 440px; margin-top: var(--space-5); }
+  .gate input, .code-form input { width: 100%; font-size: 18px; letter-spacing: .2em; padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--border-soft); margin-top: var(--space-2); }
+  .code-form { margin-top: var(--space-5); border-top: 1px solid var(--border); padding-top: var(--space-4); font-size: 14px; }
+  .code-form summary { cursor: pointer; color: var(--accent); }
+  .code-form input { font-size: 15px; letter-spacing: normal; }
+  .note { padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--warning-tint, #fff4dc); font-size: 13px; margin-top: var(--space-4); }
   @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } .side { position: static; order: -1; } .doc { height: 70vh; } }
 </style>
 </head>
@@ -47,6 +53,51 @@
   const q = new URLSearchParams(location.search), ref = q.get('ref') || '', token = q.get('t') || '';
   const docUrl = '/api/cosignature/document?ref=' + encodeURIComponent(ref) + '&t=' + encodeURIComponent(token);
 
+  const post = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Espace': 'public' }, body: JSON.stringify(Object.assign({ ref, t: token }, body)) })
+    .then(async res => { const out = await res.json().catch(() => ({})); if (!res.ok) throw Object.assign(new Error(out.error || 'Erreur.'), { status: res.status }); return out; });
+
+  // Le lien seul ne suffit pas : l'encadrant saisit son code d'accès personnel.
+  function gate(i) {
+    $('#main').innerHTML = '<div class="card gate" data-od-id="cosign-gate"><h2 class="sec-title" style="font-size:17px">' + esc(i.label || 'Convention de stage') + ' · ' + esc(i.ref || ref) + '</h2>' +
+      '<p class="body-sm body-muted" style="margin-top:var(--space-3)">Pour protéger votre signature, cette convention ne s’ouvre qu’avec votre <b>code d’accès d’encadrant</b>' + (i.encadrant ? ' (' + esc(i.encadrant) + ')' : '') + '. Le personnel de la scolarité ne connaît pas votre code personnel.</p>' +
+      '<form id="gate-form"><label class="body-sm" for="code" style="display:block;margin-top:var(--space-4)">Code d’accès</label>' +
+      '<input id="code" type="password" inputmode="text" autocomplete="current-password" maxlength="64" required autofocus>' +
+      '<p class="field-error hidden" id="gerr" role="alert" style="margin-top:6px"></p>' +
+      '<div class="acts"><button class="btn btn-primary" id="open" type="submit" data-od-id="btn-cosign-open">Ouvrir la convention</button></div></form></div>';
+    $('#gate-form').addEventListener('submit', async ev => {
+      ev.preventDefault();
+      $('#open').disabled = true;
+      try { await post('/api/cosignature/acces', { code: $('#code').value }); load(); }
+      catch (e) { $('#gerr').textContent = e.message; $('#gerr').classList.remove('hidden'); $('#open').disabled = false; $('#code').select(); }
+    });
+  }
+
+  function codeForm(i) {
+    return '<details class="code-form"' + (i.codeInitial ? ' open' : '') + '><summary>' + (i.codeInitial ? 'Choisir mon code personnel (recommandé)' : 'Changer mon code d’accès') + '</summary>' +
+      (i.codeInitial ? '<p class="note">Vous utilisez encore le code initial communiqué par l’école. Remplacez-le par un code connu de vous seul.</p>' : '') +
+      '<form id="code-form"><label for="c-old" style="display:block;margin-top:var(--space-3)">Code actuel</label><input id="c-old" type="password" autocomplete="current-password" required maxlength="64">' +
+      '<label for="c-new" style="display:block;margin-top:var(--space-3)">Nouveau code (6 caractères au moins)</label><input id="c-new" type="password" autocomplete="new-password" required minlength="6" maxlength="64">' +
+      '<label for="c-new2" style="display:block;margin-top:var(--space-3)">Confirmer le nouveau code</label><input id="c-new2" type="password" autocomplete="new-password" required minlength="6" maxlength="64">' +
+      '<p class="field-error hidden" id="cerr" role="alert" style="margin-top:6px"></p><p class="hidden" id="cok" style="margin-top:6px;color:var(--success-ink)">Code personnel enregistré.</p>' +
+      '<div class="acts"><button class="btn btn-ghost" type="submit" id="c-save">Enregistrer le code</button></div></form></details>';
+  }
+
+  function bindCodeForm() {
+    const f = $('#code-form'); if (!f) return;
+    f.addEventListener('submit', async ev => {
+      ev.preventDefault();
+      const err = $('#cerr'); err.classList.add('hidden'); $('#cok').classList.add('hidden');
+      if ($('#c-new').value !== $('#c-new2').value) { err.textContent = 'Les deux nouveaux codes ne correspondent pas.'; err.classList.remove('hidden'); return; }
+      $('#c-save').disabled = true;
+      try {
+        await post('/api/cosignature/code', { actuel: $('#c-old').value, nouveau: $('#c-new').value });
+        f.reset(); $('#cok').classList.remove('hidden');
+        const n = f.closest('details').querySelector('.note'); if (n) n.remove();
+      } catch (e) { if (e.status === 401) return load(); err.textContent = e.message; err.classList.remove('hidden'); }
+      $('#c-save').disabled = false;
+    });
+  }
+
   function fail(msg) { $('#main').innerHTML = '<div class="state ko" role="alert">' + esc(msg) + '</div>'; }
 
   async function load() {
@@ -54,6 +105,7 @@
     try {
       const res = await fetch('/api/cosignature?ref=' + encodeURIComponent(ref) + '&t=' + encodeURIComponent(token), { cache: 'no-store' });
       info = await res.json();
+      if (res.status === 401 && info.codeRequis) return gate(info);
       if (!res.ok) return fail(info.error || 'Lien de signature invalide.');
     } catch (e) { return fail('Le portail est momentanément injoignable. Réessayez plus tard.'); }
     render(info);
@@ -74,7 +126,8 @@
         '<div class="acts"><button class="btn btn-primary" id="sign" data-od-id="btn-cosign" disabled>Signer la convention</button><button class="btn btn-ghost" id="clear" type="button">Effacer</button></div>';
     }
     $('#main').innerHTML = '<div class="grid"><iframe class="doc" src="' + docUrl + '" title="Convention de stage"></iframe>' +
-      '<aside class="card side"><h2 class="sec-title" style="font-size:17px">' + esc(i.label) + '</h2><dl class="kv">' + facts.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>').join('') + '</dl>' + side + '</aside></div>';
+      '<aside class="card side"><h2 class="sec-title" style="font-size:17px">' + esc(i.label) + '</h2><dl class="kv">' + facts.map(([k, v]) => '<dt>' + k + '</dt><dd>' + esc(v) + '</dd>').join('') + '</dl>' + side + codeForm(i) + '</aside></div>';
+    bindCodeForm();
     if (!$('#pad')) return;
     const pad = new Signature.SignaturePad($('#pad'));
     const sync = () => { $('#sign').disabled = pad.isEmpty() || !$('#accord').checked; };
@@ -84,11 +137,10 @@
       const img = pad.toDataURL(); if (!img) return;
       $('#sign').disabled = true; $('#sign').textContent = 'Signature…';
       try {
-        const res = await fetch('/api/cosignature', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Espace': 'public' }, body: JSON.stringify({ ref, t: token, img, accord: true }) });
-        const out = await res.json();
-        if (!res.ok) throw new Error(out.error || 'La signature n’a pas pu être enregistrée.');
+        await post('/api/cosignature', { img, accord: true });
         load();
       } catch (e) {
+        if (e.status === 401) return load();  // accès expiré : le code est redemandé
         $('#err').textContent = e.message; $('#err').classList.remove('hidden');
         $('#sign').textContent = 'Signer la convention'; sync();
       }
